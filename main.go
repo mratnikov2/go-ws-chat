@@ -152,6 +152,15 @@ func main() {
 				continue
 			}
 
+			// Индикатор набора текста
+			if msg.Type == "typing" {
+				broadcast(ChatMessage{
+					Type:   "typing",
+					Author: name,
+				})
+				continue
+			}
+
 			// Обычное сообщение
 			msg.Type = "chat"
 			msg.Author = name
