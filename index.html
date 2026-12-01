@@ -14,7 +14,7 @@
         
         #chat-messages { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 10px; }
         .message { max-width: 70%; padding: 10px 14px; border-radius: 12px; position: relative; word-wrap: break-word; }
-        .msg-header { font-size: 12px; font-weight: bold; margin-bottom: 4px; }
+        .msg-header { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 12px; font-weight: bold; margin-bottom: 4px; }
         .msg-time { font-size: 11px; opacity: 0.7; text-align: right; margin-top: 4px; }
         .msg-status { margin-left: 4px; font-weight: bold; color: #78909c; }
         .msg-status.read { color: #1e88e5; }
@@ -27,6 +27,17 @@
         input { flex: 1; padding: 12px; border: 1px solid #ccc; border-radius: 6px; font-size: 16px; outline: none; }
         button { padding: 12px 24px; background: #1e88e5; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: bold; }
         button:hover { background: #1565c0; }
+
+        .reply-btn { background: none; border: none; color: #78909c; cursor: pointer; font-size: 11px; padding: 0; font-weight: normal; }
+        .reply-btn:hover { color: #1e88e5; background: none; }
+
+        .reply-quote { border-left: 3px solid #1e88e5; background: rgba(0, 0, 0, 0.05); padding: 4px 8px; margin-bottom: 6px; border-radius: 4px; font-size: 12px; }
+        .reply-quote-author { font-weight: bold; color: #1565c0; margin-bottom: 2px; }
+        .reply-quote-text { opacity: 0.85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 250px; }
+
+        #reply-preview { display: none; align-items: center; justify-content: space-between; background: #f1f3f4; border-left: 3px solid #1e88e5; padding: 6px 10px; margin-top: 8px; border-radius: 4px; font-size: 13px; }
+        #reply-preview-close { background: none; border: none; color: #78909c; cursor: pointer; font-size: 16px; padding: 0 4px; }
+        #reply-preview-close:hover { color: #d32f2f; background: none; }
     </style>
 </head>
 <body>
@@ -40,10 +51,17 @@
         </div>
     </div>
 
-    <div id="chat-screen">
+   <div id="chat-screen">
         <h1>Приватный канал</h1>
         <div id="chat-messages"></div>
         <div id="typing-indicator" style="font-size: 12px; color: #888; min-height: 18px; padding: 4px 10px 0;"></div>
+        <div id="reply-preview">
+            <div>
+                <div id="reply-preview-author" style="font-weight: bold; color: #1565c0; font-size: 12px;"></div>
+                <div id="reply-preview-text" style="color: #555; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 450px;"></div>
+            </div>
+            <button id="reply-preview-close" onclick="cancelReply()">✕</button>
+        </div>
         <div class="input-area">
             <input type="text" id="msg-input" placeholder="Напиши сообщение...">
             <button onclick="sendMessage()">Отправить</button>
@@ -63,6 +81,23 @@
         const typingIndicator = document.getElementById("typing-indicator");
         let typingTimeout;
         let lastTypingSent = 0;
+        let replyingTo = null;
+        const replyPreview = document.getElementById("reply-preview");
+        const replyPreviewAuthor = document.getElementById("reply-preview-author");
+        const replyPreviewText = document.getElementById("reply-preview-text");
+
+        function setReply(id, author, text) {
+            replyingTo = { id, author, text };
+            replyPreviewAuthor.textContent = `Ответ для ${author}`;
+            replyPreviewText.textContent = text;
+            replyPreview.style.display = "flex";
+            msgInput.focus();
+        }
+
+        function cancelReply() {
+            replyingTo = null;
+            replyPreview.style.display = "none";
+        }
 
         function sendReadReceipt() {
             if (ws && ws.readyState === WebSocket.OPEN && document.visibilityState === "visible") {
@@ -137,11 +172,26 @@
                         ? `<span class="msg-status ${msg.is_read ? "read" : ""}">${msg.is_read ? "✓✓" : "✓"}</span>`
                         : "";
 
+                    const replyHtml = msg.reply_to_id
+                        ? `<div class="reply-quote">
+                               <div class="reply-quote-author">${msg.reply_to_author}</div>
+                               <div class="reply-quote-text">${msg.reply_to_text}</div>
+                           </div>`
+                        : "";
+
                     msgDiv.innerHTML = `
-                        <div class="msg-header">${msg.author}</div>
+                        <div class="msg-header">
+                            <span>${msg.author}</span>
+                            <button class="reply-btn" title="Ответить">↩</button>
+                        </div>
+                        ${replyHtml}
                         <div>${msg.text}</div>
                         <div class="msg-time">${msg.time}${statusHtml}</div>
                     `;
+
+                    msgDiv.querySelector(".reply-btn").addEventListener("click", () => {
+                        setReply(msg.id, msg.author, msg.text);
+                    });
 
                     if (!isMine) {
                         typingIndicator.textContent = "";
@@ -158,9 +208,15 @@
         function sendMessage() {
             const text = msgInput.value.trim();
             if (text !== "" && ws && ws.readyState === WebSocket.OPEN) {
-                const payload = JSON.stringify({ type: "chat", author: username, text: text });
+                const payload = JSON.stringify({
+                    type: "chat",
+                    author: username,
+                    text: text,
+                    reply_to_id: replyingTo ? replyingTo.id : 0
+                });
                 ws.send(payload);
                 msgInput.value = "";
+                cancelReply();
             }
         }
 
