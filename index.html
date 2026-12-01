@@ -43,6 +43,7 @@
     <div id="chat-screen">
         <h1>Приватный канал</h1>
         <div id="chat-messages"></div>
+        <div id="typing-indicator" style="font-size: 12px; color: #888; min-height: 18px; padding: 4px 10px 0;"></div>
         <div class="input-area">
             <input type="text" id="msg-input" placeholder="Напиши сообщение...">
             <button onclick="sendMessage()">Отправить</button>
@@ -59,6 +60,9 @@
         const msgInput = document.getElementById("msg-input");
         const usernameInput = document.getElementById("username-input");
         const passwordInput = document.getElementById("password-input");
+        const typingIndicator = document.getElementById("typing-indicator");
+        let typingTimeout;
+        let lastTypingSent = 0;
 
         function sendReadReceipt() {
             if (ws && ws.readyState === WebSocket.OPEN && document.visibilityState === "visible") {
@@ -99,6 +103,17 @@
             ws.onmessage = function(event) {
                 const msg = JSON.parse(event.data);
 
+                if (msg.type === "typing") {
+                    if (msg.author !== username) {
+                        typingIndicator.textContent = `${msg.author} печатает...`;
+                        clearTimeout(typingTimeout);
+                        typingTimeout = setTimeout(() => {
+                            typingIndicator.textContent = "";
+                        }, 2500);
+                    }
+                    return;
+                }
+
                 if (msg.type === "read") {
                     if (msg.author !== username) {
                         document.querySelectorAll(".msg-status").forEach(el => {
@@ -129,6 +144,8 @@
                     `;
 
                     if (!isMine) {
+                        typingIndicator.textContent = "";
+                        clearTimeout(typingTimeout);
                         sendReadReceipt();
                     }
                 }
@@ -150,6 +167,13 @@
         document.addEventListener("visibilitychange", sendReadReceipt);
         passwordInput.addEventListener("keypress", function(e) { if (e.key === "Enter") joinChat(); });
         msgInput.addEventListener("keypress", function(e) { if (e.key === "Enter") sendMessage(); });
+        msgInput.addEventListener("input", function() {
+            const now = Date.now();
+            if (ws && ws.readyState === WebSocket.OPEN && now - lastTypingSent > 1500) {
+                ws.send(JSON.stringify({ type: "typing" }));
+                lastTypingSent = now;
+            }
+        });
     </script>
 </body>
 </html>
