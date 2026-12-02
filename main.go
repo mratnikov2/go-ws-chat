@@ -32,6 +32,52 @@ var db *sql.DB
 const channelPassword = "123"
 const maxClients = 2
 
+const historyLimit = 12
+
+func fetchMessages(beforeID int64, limit int) ([]ChatMessage, error) {
+	var rows *sql.Rows
+	var err error
+
+	if beforeID > 0 {
+		rows, err = db.Query(`
+			SELECT m.id, m.author, m.content, m.time, COALESCE(m.is_read, 0),
+			       COALESCE(m.reply_to_id, 0), COALESCE(r.author, ''), COALESCE(r.content, '')
+			FROM messages m
+			LEFT JOIN messages r ON m.reply_to_id = r.id
+			WHERE m.id < ?
+			ORDER BY m.id DESC
+			LIMIT ?
+		`, beforeID, limit)
+	} else {
+		rows, err = db.Query(`
+			SELECT m.id, m.author, m.content, m.time, COALESCE(m.is_read, 0),
+			       COALESCE(m.reply_to_id, 0), COALESCE(r.author, ''), COALESCE(r.content, '')
+			FROM messages m
+			LEFT JOIN messages r ON m.reply_to_id = r.id
+			ORDER BY m.id DESC
+			LIMIT ?
+		`, limit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var msgs []ChatMessage
+	for rows.Next() {
+		var msg ChatMessage
+		var isReadInt int
+		rows.Scan(&msg.ID, &msg.Author, &msg.Text, &msg.Time, &isReadInt,
+			&msg.ReplyToID, &msg.ReplyToAuthor, &msg.ReplyToText)
+		msg.IsRead = isReadInt == 1
+		msgs = append(msgs, msg)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return msgs, nil
+}
+
 func broadcast(msg ChatMessage) {
 	mu.Lock()
 	defer mu.Unlock()
@@ -102,37 +148,14 @@ func main() {
 		clients[conn] = name
 		mu.Unlock()
 
-		// 1. Отправляем историю с учётом статуса прочтения и ответов
-		rows, err := db.Query(`
-			SELECT m.id, m.author, m.content, m.time, COALESCE(m.is_read, 0),
-			COALESCE(m.reply_to_id, 0), COALESCE(r.author, ''), COALESCE(r.content, '')
-			FROM messages m
-			LEFT JOIN messages r ON m.reply_to_id = r.id
-			ORDER BY m.id ASC
-		`)
-		if err == nil {
-			for rows.Next() {
-				var msg ChatMessage
-				var isReadInt int
-				msg.Type = "chat"
-				rows.Scan(&msg.ID, &msg.Author, &msg.Text, &msg.Time, &isReadInt,
-					&msg.ReplyToID, &msg.ReplyToAuthor, &msg.ReplyToText)
-				msg.IsRead = isReadInt == 1
-				conn.WriteJSON(msg)
+		if msgs, err := fetchMessages(0, historyLimit); err == nil {
+			for i := len(msgs) - 1; i >= 0; i-- {
+				msgs[i].Type = "chat"
+				conn.WriteJSON(msgs[i])
 			}
-			for rows.Next() {
-				var msg ChatMessage
-				var isReadInt int
-				msg.Type = "chat"
-				rows.Scan(&msg.ID, &msg.Author, &msg.Text, &msg.Time, &isReadInt,
-					&msg.ReplyToID, &msg.ReplyToAuthor, &msg.ReplyToText)
-				msg.IsRead = isReadInt == 1
-				conn.WriteJSON(msg)
+			if len(msgs) < historyLimit {
+				conn.WriteJSON(ChatMessage{Type: "no_more_history"})
 			}
-			if err := rows.Err(); err != nil {
-				log.Println("Ошибка чтения истории:", err)
-			}
-			rows.Close()
 		}
 
 		// 2. Уведомляем всех о входе
@@ -184,6 +207,20 @@ func main() {
 					Type:   "typing",
 					Author: name,
 				})
+				continue
+			}
+
+			// Подгрузка старых сообщений при скролле вверх
+			if msg.Type == "load_more" {
+				if msgs, err := fetchMessages(msg.ID, historyLimit); err == nil {
+					for _, m := range msgs {
+						m.Type = "old_chat"
+						conn.WriteJSON(m)
+					}
+					if len(msgs) < historyLimit {
+						conn.WriteJSON(ChatMessage{Type: "no_more_history"})
+					}
+				}
 				continue
 			}
 

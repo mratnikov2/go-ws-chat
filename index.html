@@ -12,7 +12,7 @@
         
         .login-box { display: flex; flex-direction: column; gap: 15px; margin-top: 20px; }
         
-        #chat-messages { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 10px; }
+        #chat-messages { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 10px; overflow-anchor: none;}
         .message { max-width: 70%; padding: 10px 14px; border-radius: 12px; position: relative; word-wrap: break-word; }
         .msg-header { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 12px; font-weight: bold; margin-bottom: 4px; }
         .msg-time { font-size: 11px; opacity: 0.7; text-align: right; margin-top: 4px; }
@@ -82,6 +82,12 @@
         let typingTimeout;
         let lastTypingSent = 0;
         let replyingTo = null;
+
+        let oldestMessageId = 0;
+        let hasMoreHistory = true;
+        let isLoadingHistory = false;
+        let loadMoreTimer;
+
         const replyPreview = document.getElementById("reply-preview");
         const replyPreviewAuthor = document.getElementById("reply-preview-author");
         const replyPreviewText = document.getElementById("reply-preview-text");
@@ -97,6 +103,39 @@
         function cancelReply() {
             replyingTo = null;
             replyPreview.style.display = "none";
+        }
+
+        function createMessageElement(msg) {
+            const msgDiv = document.createElement("div");
+            const isMine = msg.author === username;
+            msgDiv.className = isMine ? "message my-message" : "message other-message";
+
+            const statusHtml = isMine
+                ? `<span class="msg-status ${msg.is_read ? "read" : ""}">${msg.is_read ? "✓✓" : "✓"}</span>`
+                : "";
+
+            const replyHtml = msg.reply_to_id
+                ? `<div class="reply-quote">
+                       <div class="reply-quote-author">${msg.reply_to_author}</div>
+                       <div class="reply-quote-text">${msg.reply_to_text}</div>
+                   </div>`
+                : "";
+
+            msgDiv.innerHTML = `
+                <div class="msg-header">
+                    <span>${msg.author}</span>
+                    <button class="reply-btn" title="Ответить">↩</button>
+                </div>
+                ${replyHtml}
+                <div>${msg.text}</div>
+                <div class="msg-time">${msg.time}${statusHtml}</div>
+            `;
+
+            msgDiv.querySelector(".reply-btn").addEventListener("click", () => {
+                setReply(msg.id, msg.author, msg.text);
+            });
+
+            return msgDiv;
         }
 
         function sendReadReceipt() {
@@ -135,8 +174,29 @@
                 }
             };
 
-            ws.onmessage = function(event) {
+           ws.onmessage = function(event) {
                 const msg = JSON.parse(event.data);
+
+                if (msg.type === "no_more_history") {
+                    hasMoreHistory = false;
+                    isLoadingHistory = false;
+                    return;
+                }
+
+                if (msg.type === "old_chat") {
+                    if (msg.id && (oldestMessageId === 0 || msg.id < oldestMessageId)) {
+                        oldestMessageId = msg.id;
+                    }
+                    const prevHeight = chatMessages.scrollHeight;
+                    chatMessages.prepend(createMessageElement(msg));
+                    chatMessages.scrollTop += chatMessages.scrollHeight - prevHeight;
+
+                    clearTimeout(loadMoreTimer);
+                    loadMoreTimer = setTimeout(() => {
+                        isLoadingHistory = false;
+                    }, 200);
+                    return;
+                }
 
                 if (msg.type === "typing") {
                     if (msg.author !== username) {
@@ -159,39 +219,19 @@
                     return;
                 }
 
-                const msgDiv = document.createElement("div");
+                const isNearBottom = chatMessages.scrollHeight - chatMessages.scrollTop - chatMessages.clientHeight < 100;
+                const isMine = msg.author === username;
 
                 if (msg.type === "system") {
+                    const msgDiv = document.createElement("div");
                     msgDiv.className = "system-message";
                     msgDiv.textContent = `${msg.text} • ${msg.time}`;
+                    chatMessages.appendChild(msgDiv);
                 } else {
-                    const isMine = msg.author === username;
-                    msgDiv.className = isMine ? "message my-message" : "message other-message";
-
-                    const statusHtml = isMine
-                        ? `<span class="msg-status ${msg.is_read ? "read" : ""}">${msg.is_read ? "✓✓" : "✓"}</span>`
-                        : "";
-
-                    const replyHtml = msg.reply_to_id
-                        ? `<div class="reply-quote">
-                               <div class="reply-quote-author">${msg.reply_to_author}</div>
-                               <div class="reply-quote-text">${msg.reply_to_text}</div>
-                           </div>`
-                        : "";
-
-                    msgDiv.innerHTML = `
-                        <div class="msg-header">
-                            <span>${msg.author}</span>
-                            <button class="reply-btn" title="Ответить">↩</button>
-                        </div>
-                        ${replyHtml}
-                        <div>${msg.text}</div>
-                        <div class="msg-time">${msg.time}${statusHtml}</div>
-                    `;
-
-                    msgDiv.querySelector(".reply-btn").addEventListener("click", () => {
-                        setReply(msg.id, msg.author, msg.text);
-                    });
+                    if (msg.id && (oldestMessageId === 0 || msg.id < oldestMessageId)) {
+                        oldestMessageId = msg.id;
+                    }
+                    chatMessages.appendChild(createMessageElement(msg));
 
                     if (!isMine) {
                         typingIndicator.textContent = "";
@@ -200,7 +240,10 @@
                     }
                 }
 
-                chatMessages.appendChild(msgDiv);
+                if (isNearBottom || isMine) {
+                    chatMessages.scrollTop = chatMessages.scrollHeight;
+                }
+
                 chatMessages.scrollTop = chatMessages.scrollHeight;
             };
         }
@@ -230,6 +273,15 @@
                 lastTypingSent = now;
             }
         });
+        chatMessages.addEventListener("scroll", function() {
+            if (chatMessages.scrollTop < 50 && hasMoreHistory && !isLoadingHistory && oldestMessageId > 0) {
+                if (ws && ws.readyState === WebSocket.OPEN) {
+                    isLoadingHistory = true;
+                    ws.send(JSON.stringify({ type: "load_more", id: oldestMessageId }));
+                }
+            }
+        });
+
     </script>
 </body>
 </html>
