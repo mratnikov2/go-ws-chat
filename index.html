@@ -38,6 +38,16 @@
         #reply-preview { display: none; align-items: center; justify-content: space-between; background: #f1f3f4; border-left: 3px solid #1e88e5; padding: 6px 10px; margin-top: 8px; border-radius: 4px; font-size: 13px; }
         #reply-preview-close { background: none; border: none; color: #78909c; cursor: pointer; font-size: 16px; padding: 0 4px; }
         #reply-preview-close:hover { color: #d32f2f; background: none; }
+
+        .reply-quote { cursor: pointer; transition: background 0.15s; }
+        .reply-quote:hover { background: rgba(0, 0, 0, 0.1); }
+
+        @keyframes msgFlash {
+            0% { background-color: #fff59d; }
+            100% { background-color: transparent; }
+        }
+        .highlight-msg { animation: msgFlash 1.5s ease-out; }
+
     </style>
 </head>
 <body>
@@ -105,8 +115,21 @@
             replyPreview.style.display = "none";
         }
 
+        function scrollToMessage(id) {
+            const target = document.getElementById("msg-" + id);
+            if (!target) return;
+
+            target.scrollIntoView({ behavior: "smooth", block: "center" });
+            target.classList.remove("highlight-msg");
+            void target.offsetWidth; // сбрасывает анимацию, если кликнуть дважды подряд
+            target.classList.add("highlight-msg");
+        }
+
         function createMessageElement(msg) {
             const msgDiv = document.createElement("div");
+            if (msg.id) {
+                msgDiv.id = "msg-" + msg.id;
+            }
             const isMine = msg.author === username;
             msgDiv.className = isMine ? "message my-message" : "message other-message";
 
@@ -134,6 +157,13 @@
             msgDiv.querySelector(".reply-btn").addEventListener("click", () => {
                 setReply(msg.id, msg.author, msg.text);
             });
+
+            const quoteEl = msgDiv.querySelector(".reply-quote");
+            if (quoteEl && msg.reply_to_id) {
+                quoteEl.addEventListener("click", () => {
+                    scrollToMessage(msg.reply_to_id);
+                });
+            }
 
             return msgDiv;
         }
