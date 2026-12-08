@@ -3,44 +3,60 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Приватный канал</title>
+    <title>Приватный мессенджер</title>
     <style>
-        body { font-family: Arial, sans-serif; background-color: #f4f4f9; padding: 20px; display: flex; justify-content: center; }
-        #login-screen, #chat-screen { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); width: 100%; max-width: 600px; }
-        #chat-screen { display: none; height: 80vh; flex-direction: column; } 
-        h1 { color: #333; margin-top: 0; text-align: center; border-bottom: 1px solid #eee; padding-bottom: 10px; }
-        
-        .login-box { display: flex; flex-direction: column; gap: 15px; margin-top: 20px; }
-        
-        #chat-messages { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 10px; overflow-anchor: none;}
-        .message { max-width: 70%; padding: 10px 14px; border-radius: 12px; position: relative; word-wrap: break-word; }
-        .msg-header { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 12px; font-weight: bold; margin-bottom: 4px; }
-        .msg-time { font-size: 11px; opacity: 0.7; text-align: right; margin-top: 4px; }
-        .msg-status { margin-left: 4px; font-weight: bold; color: #78909c; }
-        .msg-status.read { color: #1e88e5; }
-        .my-message { background: #e3f2fd; color: #0d47a1; align-self: flex-end; border-bottom-right-radius: 2px; }
-        .other-message { background: #f1f3f4; color: #333; align-self: flex-start; border-bottom-left-radius: 2px; }
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+        body { background: #e9edf2; display: flex; justify-content: center; align-items: center; height: 100vh; }
 
-        .system-message { align-self: center; background: #eceff1; color: #546e7a; font-size: 12px; padding: 4px 12px; border-radius: 12px; }
+        .card { background: #fff; width: 420px; max-width: 96vw; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.1); overflow: hidden; display: flex; flex-direction: column; }
+        .hidden { display: none !important; }
 
-        .input-area { display: flex; margin-top: 20px; gap: 10px; }
-        input { flex: 1; padding: 12px; border: 1px solid #ccc; border-radius: 6px; font-size: 16px; outline: none; }
-        button { padding: 12px 24px; background: #1e88e5; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: bold; }
-        button:hover { background: #1565c0; }
+        /* Экран входа */
+        #auth-screen { padding: 28px; gap: 14px; }
+        #auth-screen h2 { text-align: center; color: #1e293b; margin-bottom: 4px; }
+        #auth-screen input { padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 15px; }
+        .auth-btns { display: flex; gap: 10px; }
+        .btn { flex: 1; padding: 10px; border: none; border-radius: 8px; cursor: pointer; font-size: 14px; font-weight: 600; transition: opacity 0.15s; }
+        .btn:hover { opacity: 0.9; }
+        .btn-primary { background: #1e88e5; color: #fff; }
+        .btn-secondary { background: #e2e8f0; color: #1e293b; }
+        .btn-danger { background: #ef4444; color: #fff; }
+        .btn-success { background: #22c55e; color: #fff; }
+        .btn-sm { padding: 6px 10px; font-size: 12px; flex: none; }
+        #auth-error { color: #dc2626; font-size: 13px; text-align: center; min-height: 18px; }
 
-        .reply-btn { background: none; border: none; color: #78909c; cursor: pointer; font-size: 11px; padding: 0; font-weight: normal; }
-        .reply-btn:hover { color: #1e88e5; background: none; }
+        /* Экран диалогов и поиска */
+        #lobby-screen { height: 600px; max-height: 92vh; }
+        .header { background: #1e88e5; color: #fff; padding: 14px 16px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+        .header-title { font-weight: 600; font-size: 16px; }
+        .lobby-body { padding: 16px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 18px; }
+        .search-row { display: flex; gap: 8px; }
+        .search-row input { flex: 1; padding: 9px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; }
+        #search-result { font-size: 14px; color: #334155; }
+        .section-title { font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; color: #64748b; font-weight: 700; margin-bottom: 8px; }
+        .list-item { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 8px; margin-bottom: 6px; background: #f8fafc; }
+        .list-item.clickable { cursor: pointer; transition: background 0.15s; }
+        .list-item.clickable:hover { background: #e0f2fe; }
+        .empty-hint { font-size: 13px; color: #94a3b8; }
 
-        .reply-quote { border-left: 3px solid #1e88e5; background: rgba(0, 0, 0, 0.05); padding: 4px 8px; margin-bottom: 6px; border-radius: 4px; font-size: 12px; }
-        .reply-quote-author { font-weight: bold; color: #1565c0; margin-bottom: 2px; }
-        .reply-quote-text { opacity: 0.85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 250px; }
+        /* Экран чата */
+        #chat-screen { height: 640px; max-height: 94vh; }
+        .header-left { display: flex; align-items: center; gap: 10px; }
+        .icon-btn { background: rgba(255,255,255,0.2); border: none; color: #fff; padding: 6px 10px; border-radius: 6px; cursor: pointer; font-size: 14px; font-weight: 600; }
+        .icon-btn:hover { background: rgba(255,255,255,0.3); }
 
-        #reply-preview { display: none; align-items: center; justify-content: space-between; background: #f1f3f4; border-left: 3px solid #1e88e5; padding: 6px 10px; margin-top: 8px; border-radius: 4px; font-size: 13px; }
-        #reply-preview-close { background: none; border: none; color: #78909c; cursor: pointer; font-size: 16px; padding: 0 4px; }
-        #reply-preview-close:hover { color: #d32f2f; background: none; }
+        #messages { flex: 1; padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; background: #f1f5f9; overflow-anchor: none; }
+        .msg { max-width: 80%; padding: 8px 12px; border-radius: 10px; font-size: 14px; position: relative; word-wrap: break-word; }
+        .msg.mine { align-self: flex-end; background: #dcf8c6; }
+        .msg.theirs { align-self: flex-start; background: #fff; border: 1px solid #e2e8f0; }
+        .msg-meta { display: flex; justify-content: flex-end; align-items: center; gap: 6px; font-size: 11px; color: #64748b; margin-top: 4px; }
+        .reply-btn { background: none; border: none; color: #1e88e5; cursor: pointer; font-size: 11px; margin-right: auto; padding: 0; }
+        .reply-btn:hover { text-decoration: underline; }
 
-        .reply-quote { cursor: pointer; transition: background 0.15s; }
+        .reply-quote { border-left: 3px solid #1e88e5; background: rgba(0, 0, 0, 0.05); padding: 4px 8px; margin-bottom: 6px; border-radius: 4px; font-size: 12px; cursor: pointer; transition: background 0.15s; }
         .reply-quote:hover { background: rgba(0, 0, 0, 0.1); }
+        .reply-quote-author { font-weight: bold; color: #1565c0; margin-bottom: 2px; }
+        .reply-quote-text { opacity: 0.85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px; }
 
         @keyframes msgFlash {
             0% { background-color: #fff59d; }
@@ -48,270 +64,455 @@
         }
         .highlight-msg { animation: msgFlash 1.5s ease-out; }
 
+        #typing-indicator { padding: 4px 14px; font-size: 12px; color: #64748b; min-height: 22px; background: #f1f5f9; }
+        #reply-preview { display: none; align-items: center; justify-content: space-between; background: #f1f3f4; border-left: 3px solid #1e88e5; padding: 6px 12px; font-size: 13px; }
+        #reply-preview-close { background: none; border: none; color: #78909c; cursor: pointer; font-size: 16px; padding: 0 4px; }
+        #reply-preview-close:hover { color: #d32f2f; }
+
+        .input-area { display: flex; padding: 10px; gap: 8px; background: #fff; border-top: 1px solid #e2e8f0; }
+        #msg-input { flex: 1; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; }
     </style>
 </head>
 <body>
 
-    <div id="login-screen">
-        <h1>Вход в канал</h1>
-        <div class="login-box">
-            <input type="text" id="username-input" placeholder="Твое имя...">
-            <input type="password" id="password-input" placeholder="Секретный пароль...">
-            <button onclick="joinChat()">Войти</button>
+    <!-- 1. Экран входа и регистрации -->
+    <div id="auth-screen" class="card">
+        <h2>Приватный чат</h2>
+        <input id="auth-username" type="text" placeholder="Логин" autocomplete="off">
+        <input id="auth-password" type="password" placeholder="Пароль (от 3 символов)">
+        <div class="auth-btns">
+            <button class="btn btn-primary" onclick="auth('login')">Войти</button>
+            <button class="btn btn-secondary" onclick="auth('register')">Регистрация</button>
+        </div>
+        <div id="auth-error"></div>
+    </div>
+
+    <!-- 2. Экран поиска, запросов и диалогов -->
+    <div id="lobby-screen" class="card hidden">
+        <div class="header">
+            <span class="header-title" id="lobby-user"></span>
+            <button class="icon-btn" onclick="logout()">Выйти</button>
+        </div>
+        <div class="lobby-body">
+            <div>
+                <div class="section-title">Поиск собеседника</div>
+                <div class="search-row">
+                    <input id="search-input" type="text" placeholder="Точный логин..." autocomplete="off">
+                    <button class="btn btn-primary btn-sm" onclick="searchUser()">Найти</button>
+                </div>
+                <div id="search-result" style="margin-top: 10px;"></div>
+            </div>
+
+            <div id="pending-section" class="hidden">
+                <div class="section-title">Входящие запросы</div>
+                <div id="pending-list"></div>
+            </div>
+
+            <div>
+                <div class="section-title">Мои чаты</div>
+                <div id="dialogs-list"></div>
+            </div>
         </div>
     </div>
 
-   <div id="chat-screen">
-        <h1>Приватный канал</h1>
-        <div id="chat-messages"></div>
-        <div id="typing-indicator" style="font-size: 12px; color: #888; min-height: 18px; padding: 4px 10px 0;"></div>
+    <!-- 3. Экран личного чата -->
+    <div id="chat-screen" class="card hidden">
+        <div class="header">
+            <div class="header-left">
+                <button class="icon-btn" onclick="backToLobby()">←</button>
+                <span class="header-title" id="chat-peer-name"></span>
+            </div>
+            <button class="btn btn-danger btn-sm" onclick="leaveChat()">Выйти из чата</button>
+        </div>
+        <div id="messages"></div>
+        <div id="typing-indicator"></div>
         <div id="reply-preview">
             <div>
-                <div id="reply-preview-author" style="font-weight: bold; color: #1565c0; font-size: 12px;"></div>
-                <div id="reply-preview-text" style="color: #555; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 450px;"></div>
+                <div style="font-weight:bold; color:#1565c0;" id="reply-preview-author"></div>
+                <div id="reply-preview-text" style="color:#475569; max-width:300px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"></div>
             </div>
             <button id="reply-preview-close" onclick="cancelReply()">✕</button>
         </div>
         <div class="input-area">
-            <input type="text" id="msg-input" placeholder="Напиши сообщение...">
-            <button onclick="sendMessage()">Отправить</button>
+            <input id="msg-input" type="text" placeholder="Сообщение..." autocomplete="off">
+            <button class="btn btn-primary btn-sm" onclick="sendMessage()">Отправить</button>
         </div>
     </div>
 
     <script>
-        let username = "";
-        let ws;
+        let currentUser = "";
+        let currentPeer = "";
+        let ws = null;
+        let contactsTimer = null;
 
-        const loginScreen = document.getElementById("login-screen");
-        const chatScreen = document.getElementById("chat-screen");
-        const chatMessages = document.getElementById("chat-messages");
-        const msgInput = document.getElementById("msg-input");
-        const usernameInput = document.getElementById("username-input");
-        const passwordInput = document.getElementById("password-input");
-        const typingIndicator = document.getElementById("typing-indicator");
-        let typingTimeout;
+        let oldestMsgId = 0;
+        let isLoadingMore = false;
+        let noMoreHistory = false;
+        let replyToId = 0;
+        let typingTimeout = null;
         let lastTypingSent = 0;
-        let replyingTo = null;
 
-        let oldestMessageId = 0;
-        let hasMoreHistory = true;
-        let isLoadingHistory = false;
-        let loadMoreTimer;
+        // --- Авторизация ---
+        async function auth(mode) {
+            const username = document.getElementById("auth-username").value.trim();
+            const password = document.getElementById("auth-password").value;
+            const errEl = document.getElementById("auth-error");
+            errEl.textContent = "";
 
-        const replyPreview = document.getElementById("reply-preview");
-        const replyPreviewAuthor = document.getElementById("reply-preview-author");
-        const replyPreviewText = document.getElementById("reply-preview-text");
-
-        function setReply(id, author, text) {
-            replyingTo = { id, author, text };
-            replyPreviewAuthor.textContent = `Ответ для ${author}`;
-            replyPreviewText.textContent = text;
-            replyPreview.style.display = "flex";
-            msgInput.focus();
-        }
-
-        function cancelReply() {
-            replyingTo = null;
-            replyPreview.style.display = "none";
-        }
-
-        function scrollToMessage(id) {
-            const target = document.getElementById("msg-" + id);
-            if (!target) return;
-
-            target.scrollIntoView({ behavior: "smooth", block: "center" });
-            target.classList.remove("highlight-msg");
-            void target.offsetWidth; // сбрасывает анимацию, если кликнуть дважды подряд
-            target.classList.add("highlight-msg");
-        }
-
-        function createMessageElement(msg) {
-            const msgDiv = document.createElement("div");
-            if (msg.id) {
-                msgDiv.id = "msg-" + msg.id;
-            }
-            const isMine = msg.author === username;
-            msgDiv.className = isMine ? "message my-message" : "message other-message";
-
-            const statusHtml = isMine
-                ? `<span class="msg-status ${msg.is_read ? "read" : ""}">${msg.is_read ? "✓✓" : "✓"}</span>`
-                : "";
-
-            const replyHtml = msg.reply_to_id
-                ? `<div class="reply-quote">
-                       <div class="reply-quote-author">${msg.reply_to_author}</div>
-                       <div class="reply-quote-text">${msg.reply_to_text}</div>
-                   </div>`
-                : "";
-
-            msgDiv.innerHTML = `
-                <div class="msg-header">
-                    <span>${msg.author}</span>
-                    <button class="reply-btn" title="Ответить">↩</button>
-                </div>
-                ${replyHtml}
-                <div>${msg.text}</div>
-                <div class="msg-time">${msg.time}${statusHtml}</div>
-            `;
-
-            msgDiv.querySelector(".reply-btn").addEventListener("click", () => {
-                setReply(msg.id, msg.author, msg.text);
-            });
-
-            const quoteEl = msgDiv.querySelector(".reply-quote");
-            if (quoteEl && msg.reply_to_id) {
-                quoteEl.addEventListener("click", () => {
-                    scrollToMessage(msg.reply_to_id);
+            try {
+                const res = await fetch("/api/" + mode, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ username, password })
                 });
+                const data = await res.json();
+                if (!res.ok) {
+                    errEl.textContent = data.error || "Ошибка";
+                    return;
+                }
+                currentUser = data.username;
+                enterLobby();
+            } catch {
+                errEl.textContent = "Нет связи с сервером";
             }
-
-            return msgDiv;
         }
 
-        function sendReadReceipt() {
-            if (ws && ws.readyState === WebSocket.OPEN && document.visibilityState === "visible") {
-                ws.send(JSON.stringify({ type: "read" }));
+        function logout() {
+            if (ws) { ws.close(); ws = null; }
+            clearInterval(contactsTimer);
+            currentUser = "";
+            currentPeer = "";
+            document.getElementById("lobby-screen").classList.add("hidden");
+            document.getElementById("chat-screen").classList.add("hidden");
+            document.getElementById("auth-screen").classList.remove("hidden");
+            document.getElementById("auth-password").value = "";
+        }
+
+        // --- Лобби, поиск и контакты ---
+        function enterLobby() {
+            document.getElementById("auth-screen").classList.add("hidden");
+            document.getElementById("chat-screen").classList.add("hidden");
+            document.getElementById("lobby-screen").classList.remove("hidden");
+            document.getElementById("lobby-user").textContent = currentUser;
+            document.getElementById("search-result").innerHTML = "";
+            document.getElementById("search-input").value = "";
+
+            connectWS();
+            loadContacts();
+            clearInterval(contactsTimer);
+            contactsTimer = setInterval(loadContacts, 4000);
+        }
+
+        async function loadContacts() {
+            if (!currentUser) return;
+            const res = await fetch(`/api/contacts?me=${encodeURIComponent(currentUser)}`);
+            const data = await res.json();
+
+            const pendingSection = document.getElementById("pending-section");
+            const pendingList = document.getElementById("pending-list");
+            pendingList.innerHTML = "";
+
+            if (data.pending && data.pending.length > 0) {
+                pendingSection.classList.remove("hidden");
+                data.pending.forEach(sender => {
+                    const div = document.createElement("div");
+                    div.className = "list-item";
+                    div.innerHTML = `
+                        <span><b>${escapeHtml(sender)}</b> хочет общаться</span>
+                        <div style="display:flex; gap:6px;">
+                            <button class="btn btn-success btn-sm" onclick="respondRequest('${escapeJs(sender)}', 'accept')">Принять</button>
+                            <button class="btn btn-danger btn-sm" onclick="respondRequest('${escapeJs(sender)}', 'reject')">Отклонить</button>
+                        </div>
+                    `;
+                    pendingList.appendChild(div);
+                });
+            } else {
+                pendingSection.classList.add("hidden");
+            }
+
+            const dialogsList = document.getElementById("dialogs-list");
+            dialogsList.innerHTML = "";
+            if (data.dialogs && data.dialogs.length > 0) {
+                data.dialogs.forEach(peer => {
+                    const div = document.createElement("div");
+                    div.className = "list-item clickable";
+                    div.innerHTML = `<span><b>${escapeHtml(peer)}</b></span><span style="color:#1e88e5; font-size:13px;">Открыть →</span>`;
+                    div.onclick = () => openChat(peer);
+                    dialogsList.appendChild(div);
+                });
+            } else {
+                dialogsList.innerHTML = `<div class="empty-hint">Пока нет активных чатов. Найдите собеседника по логину выше.</div>`;
             }
         }
 
-        function joinChat() {
-            const name = usernameInput.value.trim();
-            const pass = passwordInput.value.trim();
+        async function searchUser() {
+            const q = document.getElementById("search-input").value.trim();
+            const resBox = document.getElementById("search-result");
+            if (!q) { resBox.innerHTML = ""; return; }
 
-            if (name === "" || pass === "") {
-                alert("Заполни оба поля!");
+            const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&me=${encodeURIComponent(currentUser)}`);
+            const data = await res.json();
+
+            if (!data.found) {
+                resBox.innerHTML = `<div class="empty-hint">Пользователь «${escapeHtml(q)}» не найден.</div>`;
                 return;
             }
 
-            username = name;
+            const u = data.username;
+            if (data.status === "accepted") {
+                resBox.innerHTML = `<div class="list-item"><span><b>${escapeHtml(u)}</b> (в контактах)</span><button class="btn btn-primary btn-sm" onclick="openChat('${escapeJs(u)}')">Открыть чат</button></div>`;
+            } else if (data.status === "pending") {
+                resBox.innerHTML = `<div class="list-item"><span><b>${escapeHtml(u)}</b></span><span class="empty-hint">Запрос ожидает ответа</span></div>`;
+            } else if (data.status === "rejected") {
+                resBox.innerHTML = `<div class="list-item"><span><b>${escapeHtml(u)}</b></span><span class="empty-hint">Запрос отклонён</span></div>`;
+            } else {
+                resBox.innerHTML = `<div class="list-item"><span><b>${escapeHtml(u)}</b></span><button class="btn btn-primary btn-sm" onclick="sendContactRequest('${escapeJs(u)}')">Отправить запрос</button></div>`;
+            }
+        }
 
-            const wsProtocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-            ws = new WebSocket(
-                wsProtocol + "//" + window.location.host +
-                "/ws?pass=" + encodeURIComponent(pass) +
-                "&name=" + encodeURIComponent(name)
-            );
+        async function sendContactRequest(receiver) {
+            await fetch("/api/contacts/request", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ sender: currentUser, receiver })
+            });
+            searchUser();
+        }
 
-            ws.onopen = function() {
-                loginScreen.style.display = "none";
-                chatScreen.style.display = "flex";
-                sendReadReceipt();
-            };
+        async function respondRequest(sender, action) {
+            await fetch("/api/contacts/respond", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ sender, receiver: currentUser, action })
+            });
+            loadContacts();
+        }
 
-            ws.onclose = function(event) {
-                if (event.code !== 1000) {
-                    alert("Доступ закрыт: неверный пароль или в чате уже есть 2 человека!");
+        // --- WebSocket ---
+        function connectWS() {
+            if (ws && ws.readyState === WebSocket.OPEN) return;
+            const proto = location.protocol === "https:" ? "wss://" : "ws://";
+            ws = new WebSocket(`${proto}${location.host}/ws?user=${encodeURIComponent(currentUser)}`);
+
+            ws.onclose = () => {
+                if (currentUser) {
+                    setTimeout(connectWS, 2000);
                 }
             };
 
-           ws.onmessage = function(event) {
+            ws.onmessage = (event) => {
                 const msg = JSON.parse(event.data);
+                if (!currentPeer) return;
+
+                // Проверяем, относится ли пакет к открытому сейчас диалогу
+                const isThisDialog =
+                    (msg.author === currentPeer && msg.recipient === currentUser) ||
+                    (msg.author === currentUser && msg.recipient === currentPeer) ||
+                    (msg.type === "no_more_history" && msg.recipient === currentPeer);
+
+                if (!isThisDialog) return;
+
+                const box = document.getElementById("messages");
 
                 if (msg.type === "no_more_history") {
-                    hasMoreHistory = false;
-                    isLoadingHistory = false;
-                    return;
-                }
-
-                if (msg.type === "old_chat") {
-                    if (msg.id && (oldestMessageId === 0 || msg.id < oldestMessageId)) {
-                        oldestMessageId = msg.id;
-                    }
-                    const prevHeight = chatMessages.scrollHeight;
-                    chatMessages.prepend(createMessageElement(msg));
-                    chatMessages.scrollTop += chatMessages.scrollHeight - prevHeight;
-
-                    clearTimeout(loadMoreTimer);
-                    loadMoreTimer = setTimeout(() => {
-                        isLoadingHistory = false;
-                    }, 200);
+                    noMoreHistory = true;
+                    isLoadingMore = false;
                     return;
                 }
 
                 if (msg.type === "typing") {
-                    if (msg.author !== username) {
-                        typingIndicator.textContent = `${msg.author} печатает...`;
+                    if (msg.author === currentPeer) {
+                        const ind = document.getElementById("typing-indicator");
+                        ind.textContent = `${currentPeer} печатает...`;
                         clearTimeout(typingTimeout);
-                        typingTimeout = setTimeout(() => {
-                            typingIndicator.textContent = "";
-                        }, 2500);
+                        typingTimeout = setTimeout(() => { ind.textContent = ""; }, 2000);
                     }
                     return;
                 }
 
                 if (msg.type === "read") {
-                    if (msg.author !== username) {
-                        document.querySelectorAll(".msg-status").forEach(el => {
+                    if (msg.author === currentPeer) {
+                        document.querySelectorAll(".msg.mine .read-mark").forEach(el => {
                             el.textContent = "✓✓";
-                            el.classList.add("read");
                         });
                     }
                     return;
                 }
 
-                const isNearBottom = chatMessages.scrollHeight - chatMessages.scrollTop - chatMessages.clientHeight < 100;
-                const isMine = msg.author === username;
-
-                if (msg.type === "system") {
-                    const msgDiv = document.createElement("div");
-                    msgDiv.className = "system-message";
-                    msgDiv.textContent = `${msg.text} • ${msg.time}`;
-                    chatMessages.appendChild(msgDiv);
-                } else {
-                    if (msg.id && (oldestMessageId === 0 || msg.id < oldestMessageId)) {
-                        oldestMessageId = msg.id;
+                if (msg.type === "old_chat") {
+                    const prevHeight = box.scrollHeight;
+                    const prevScrollTop = box.scrollTop;
+                    const el = createMessageElement(msg);
+                    box.insertBefore(el, box.firstChild);
+                    box.scrollTop = prevScrollTop + (box.scrollHeight - prevHeight);
+                    if (msg.id && (oldestMsgId === 0 || msg.id < oldestMsgId)) {
+                        oldestMsgId = msg.id;
                     }
-                    chatMessages.appendChild(createMessageElement(msg));
+                    isLoadingMore = false;
+                    return;
+                }
 
-                    if (!isMine) {
-                        typingIndicator.textContent = "";
-                        clearTimeout(typingTimeout);
+                if (msg.type === "chat") {
+                    const el = createMessageElement(msg);
+                    box.appendChild(el);
+                    box.scrollTop = box.scrollHeight;
+                    if (msg.id && (oldestMsgId === 0 || msg.id < oldestMsgId)) {
+                        oldestMsgId = msg.id;
+                    }
+                    if (msg.author === currentPeer) {
                         sendReadReceipt();
                     }
                 }
-
-                if (isNearBottom || isMine) {
-                    chatMessages.scrollTop = chatMessages.scrollHeight;
-                }
-
-                chatMessages.scrollTop = chatMessages.scrollHeight;
             };
         }
 
-        function sendMessage() {
-            const text = msgInput.value.trim();
-            if (text !== "" && ws && ws.readyState === WebSocket.OPEN) {
-                const payload = JSON.stringify({
-                    type: "chat",
-                    author: username,
-                    text: text,
-                    reply_to_id: replyingTo ? replyingTo.id : 0
-                });
-                ws.send(payload);
-                msgInput.value = "";
-                cancelReply();
+        // --- Личный чат ---
+        function openChat(peer) {
+            currentPeer = peer;
+            oldestMsgId = 0;
+            isLoadingMore = false;
+            noMoreHistory = false;
+            cancelReply();
+
+            document.getElementById("lobby-screen").classList.add("hidden");
+            document.getElementById("chat-screen").classList.remove("hidden");
+            document.getElementById("chat-peer-name").textContent = peer;
+            document.getElementById("messages").innerHTML = "";
+            document.getElementById("typing-indicator").textContent = "";
+
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ type: "load_history", recipient: currentPeer }));
+                sendReadReceipt();
             }
         }
 
-        document.addEventListener("visibilitychange", sendReadReceipt);
-        passwordInput.addEventListener("keypress", function(e) { if (e.key === "Enter") joinChat(); });
-        msgInput.addEventListener("keypress", function(e) { if (e.key === "Enter") sendMessage(); });
-        msgInput.addEventListener("input", function() {
-            const now = Date.now();
-            if (ws && ws.readyState === WebSocket.OPEN && now - lastTypingSent > 1500) {
-                ws.send(JSON.stringify({ type: "typing" }));
-                lastTypingSent = now;
+        function backToLobby() {
+            currentPeer = "";
+            cancelReply();
+            document.getElementById("chat-screen").classList.add("hidden");
+            document.getElementById("lobby-screen").classList.remove("hidden");
+            loadContacts();
+        }
+
+        async function leaveChat() {
+            if (!confirm(`Выйти из чата с ${currentPeer}? Собеседник больше не сможет вам писать без нового запроса.`)) return;
+            await fetch("/api/contacts/remove", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ me: currentUser, peer: currentPeer })
+            });
+            backToLobby();
+        }
+
+        function sendMessage() {
+            const input = document.getElementById("msg-input");
+            const text = input.value.trim();
+            if (!text || !ws || ws.readyState !== WebSocket.OPEN) return;
+
+            ws.send(JSON.stringify({
+                type: "chat",
+                recipient: currentPeer,
+                text: text,
+                reply_to_id: replyToId
+            }));
+            input.value = "";
+            cancelReply();
+        }
+
+        function sendReadReceipt() {
+            if (ws && ws.readyState === WebSocket.OPEN && currentPeer) {
+                ws.send(JSON.stringify({ type: "read", recipient: currentPeer }));
             }
-        });
-        chatMessages.addEventListener("scroll", function() {
-            if (chatMessages.scrollTop < 50 && hasMoreHistory && !isLoadingHistory && oldestMessageId > 0) {
-                if (ws && ws.readyState === WebSocket.OPEN) {
-                    isLoadingHistory = true;
-                    ws.send(JSON.stringify({ type: "load_more", id: oldestMessageId }));
-                }
+        }
+
+        function setReply(id, author, text) {
+            replyToId = id;
+            document.getElementById("reply-preview-author").textContent = author;
+            document.getElementById("reply-preview-text").textContent = text;
+            document.getElementById("reply-preview").style.display = "flex";
+            document.getElementById("msg-input").focus();
+        }
+
+        function cancelReply() {
+            replyToId = 0;
+            document.getElementById("reply-preview").style.display = "none";
+        }
+
+        function scrollToMessage(id) {
+            const target = document.getElementById("msg-" + id);
+            if (!target) return;
+            target.scrollIntoView({ behavior: "smooth", block: "center" });
+            target.classList.remove("highlight-msg");
+            void target.offsetWidth;
+            target.classList.add("highlight-msg");
+        }
+
+        function createMessageElement(msg) {
+            const msgDiv = document.createElement("div");
+            const isMine = msg.author === currentUser;
+            msgDiv.className = "msg " + (isMine ? "mine" : "theirs");
+            if (msg.id) msgDiv.id = "msg-" + msg.id;
+
+            let quoteHtml = "";
+            if (msg.reply_to_id) {
+                quoteHtml = `
+                    <div class="reply-quote">
+                        <div class="reply-quote-author">${escapeHtml(msg.reply_to_author)}</div>
+                        <div class="reply-quote-text">${escapeHtml(msg.reply_to_text)}</div>
+                    </div>
+                `;
+            }
+
+            const readMark = isMine ? `<span class="read-mark">${msg.is_read ? "✓✓" : "✓"}</span>` : "";
+
+            msgDiv.innerHTML = `
+                ${quoteHtml}
+                <div>${escapeHtml(msg.text)}</div>
+                <div class="msg-meta">
+                    <button class="reply-btn">Ответить</button>
+                    <span>${msg.time || ""}</span>
+                    ${readMark}
+                </div>
+            `;
+
+            msgDiv.querySelector(".reply-btn").onclick = () => setReply(msg.id, msg.author, msg.text);
+
+            const quoteEl = msgDiv.querySelector(".reply-quote");
+            if (quoteEl && msg.reply_to_id) {
+                quoteEl.addEventListener("click", () => scrollToMessage(msg.reply_to_id));
+            }
+            return msgDiv;
+        }
+
+        // Подгрузка истории при скролле вверх
+        document.getElementById("messages").addEventListener("scroll", function () {
+            if (this.scrollTop <= 10 && !isLoadingMore && !noMoreHistory && oldestMsgId > 0) {
+                isLoadingMore = true;
+                ws.send(JSON.stringify({ type: "load_more", recipient: currentPeer, id: oldestMsgId }));
             }
         });
 
+        // Отправка по Enter и индикатор набора
+        document.getElementById("msg-input").addEventListener("keydown", (e) => {
+            if (e.key === "Enter") {
+                sendMessage();
+                return;
+            }
+            const now = Date.now();
+            if (now - lastTypingSent > 1500 && ws && ws.readyState === WebSocket.OPEN && currentPeer) {
+                lastTypingSent = now;
+                ws.send(JSON.stringify({ type: "typing", recipient: currentPeer }));
+            }
+        });
+
+        function escapeHtml(str) {
+            return String(str || "").replace(/[&<>"']/g, s => ({
+                "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+            })[s]);
+        }
+        function escapeJs(str) {
+            return String(str || "").replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+        }
     </script>
 </body>
 </html>
