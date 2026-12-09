@@ -60,14 +60,18 @@ var clients = make(map[string]*Client)
 var mu sync.Mutex
 var db *sql.DB
 
+func getContactStatus(user1, user2 string) string {
+	var status string
+	db.QueryRow(`
+		SELECT status FROM contacts
+		WHERE (sender = ? AND receiver = ?) OR (sender = ? AND receiver = ?)
+		LIMIT 1
+	`, user1, user2, user2, user1).Scan(&status)
+	return status
+}
+
 func isAcceptedContact(user1, user2 string) bool {
-	var count int
-	err := db.QueryRow(`
-		SELECT COUNT(*) FROM contacts
-		WHERE ((sender = ? AND receiver = ?) OR (sender = ? AND receiver = ?))
-		  AND status = 'accepted'
-	`, user1, user2, user2, user1).Scan(&count)
-	return err == nil && count > 0
+	return getContactStatus(user1, user2) == "accepted"
 }
 
 func sendToUser(username string, msg ChatMessage) {
@@ -80,31 +84,16 @@ func sendToUser(username string, msg ChatMessage) {
 }
 
 func fetchMessages(user1, user2 string, beforeID int64, limit int) ([]ChatMessage, error) {
-	var rows *sql.Rows
-	var err error
-
-	if beforeID > 0 {
-		rows, err = db.Query(`
-			SELECT m.id, m.author, m.recipient, m.content, m.time, COALESCE(m.is_read, 0),
-			       COALESCE(m.reply_to_id, 0), COALESCE(r.author, ''), COALESCE(r.content, '')
-			FROM messages m
-			LEFT JOIN messages r ON m.reply_to_id = r.id
-			WHERE ((m.author = ? AND m.recipient = ?) OR (m.author = ? AND m.recipient = ?))
-			  AND m.id < ?
-			ORDER BY m.id DESC
-			LIMIT ?
-		`, user1, user2, user2, user1, beforeID, limit)
-	} else {
-		rows, err = db.Query(`
-			SELECT m.id, m.author, m.recipient, m.content, m.time, COALESCE(m.is_read, 0),
-			       COALESCE(m.reply_to_id, 0), COALESCE(r.author, ''), COALESCE(r.content, '')
-			FROM messages m
-			LEFT JOIN messages r ON m.reply_to_id = r.id
-			WHERE (m.author = ? AND m.recipient = ?) OR (m.author = ? AND m.recipient = ?)
-			ORDER BY m.id DESC
-			LIMIT ?
-		`, user1, user2, user2, user1, limit)
-	}
+	rows, err := db.Query(`
+		SELECT m.id, m.author, m.recipient, m.content, m.time, COALESCE(m.is_read, 0),
+		       COALESCE(m.reply_to_id, 0), COALESCE(r.author, ''), COALESCE(r.content, '')
+		FROM messages m
+		LEFT JOIN messages r ON m.reply_to_id = r.id
+		WHERE ((m.author = ? AND m.recipient = ?) OR (m.author = ? AND m.recipient = ?))
+		  AND (? = 0 OR m.id < ?)
+		ORDER BY m.id DESC
+		LIMIT ?
+	`, user1, user2, user2, user1, beforeID, beforeID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -136,16 +125,26 @@ func writeJSON(w http.ResponseWriter, status int, data any) {
 	json.NewEncoder(w).Encode(data)
 }
 
-func handleRegister(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
-	}
+type authRequest struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+func decodeAuthRequest(w http.ResponseWriter, r *http.Request) (authRequest, bool) {
+	var req authRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Неверный формат"})
-		return
+		return req, false
 	}
 	req.Username = strings.TrimSpace(req.Username)
+	return req, true
+}
+
+func handleRegister(w http.ResponseWriter, r *http.Request) {
+	req, ok := decodeAuthRequest(w, r)
+	if !ok {
+		return
+	}
 	if req.Username == "" || len(req.Password) < 3 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Имя не пустое, пароль от 3 символов"})
 		return
@@ -161,15 +160,10 @@ func handleRegister(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleLogin(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Неверный формат"})
+	req, ok := decodeAuthRequest(w, r)
+	if !ok {
 		return
 	}
-	req.Username = strings.TrimSpace(req.Username)
 
 	var storedHash string
 	err := db.QueryRow(`SELECT password_hash FROM users WHERE username = ?`, req.Username).Scan(&storedHash)
@@ -195,12 +189,7 @@ func handleSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var status string
-	db.QueryRow(`
-		SELECT status FROM contacts
-		WHERE (sender = ? AND receiver = ?) OR (sender = ? AND receiver = ?)
-		LIMIT 1
-	`, me, foundUser, foundUser, me).Scan(&status)
+	status := getContactStatus(me, foundUser)
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"found":    true,
@@ -219,17 +208,12 @@ func handleContactRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var existingStatus string
-	err := db.QueryRow(`
-		SELECT status FROM contacts
-		WHERE (sender = ? AND receiver = ?) OR (sender = ? AND receiver = ?)
-	`, req.Sender, req.Receiver, req.Receiver, req.Sender).Scan(&existingStatus)
-	if err == nil {
+	if existingStatus := getContactStatus(req.Sender, req.Receiver); existingStatus != "" {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "Запрос уже существует (" + existingStatus + ")"})
 		return
 	}
 
-	_, err = db.Exec(`INSERT INTO contacts (sender, receiver, status) VALUES (?, ?, 'pending')`, req.Sender, req.Receiver)
+	_, err := db.Exec(`INSERT INTO contacts (sender, receiver, status) VALUES (?, ?, 'pending')`, req.Sender, req.Receiver)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Ошибка базы данных"})
 		return
@@ -438,7 +422,6 @@ func main() {
 				continue
 			}
 
-			// Загрузка последних сообщений при открытии диалога
 			// Загрузка последних сообщений при открытии диалога
 			if msg.Type == "load_history" {
 				if !isAcceptedContact(user, peer) {
