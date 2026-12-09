@@ -152,6 +152,20 @@
         let typingTimeout = null;
         let lastTypingSent = 0;
 
+        function postJSON(url, body) {
+            return fetch(url, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(body)
+            });
+        }
+
+        function showScreen(id) {
+            ["auth-screen", "lobby-screen", "chat-screen"].forEach(screenId => {
+                document.getElementById(screenId).classList.toggle("hidden", screenId !== id);
+            });
+        }
+
         // --- Авторизация ---
         async function auth(mode) {
             const username = document.getElementById("auth-username").value.trim();
@@ -160,11 +174,7 @@
             errEl.textContent = "";
 
             try {
-                const res = await fetch("/api/" + mode, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ username, password })
-                });
+                const res = await postJSON("/api/" + mode, { username, password });
                 const data = await res.json();
                 if (!res.ok) {
                     errEl.textContent = data.error || "Ошибка";
@@ -182,17 +192,13 @@
             clearInterval(contactsTimer);
             currentUser = "";
             currentPeer = "";
-            document.getElementById("lobby-screen").classList.add("hidden");
-            document.getElementById("chat-screen").classList.add("hidden");
-            document.getElementById("auth-screen").classList.remove("hidden");
+            showScreen("auth-screen");
             document.getElementById("auth-password").value = "";
         }
 
         // --- Лобби, поиск и контакты ---
         function enterLobby() {
-            document.getElementById("auth-screen").classList.add("hidden");
-            document.getElementById("chat-screen").classList.add("hidden");
-            document.getElementById("lobby-screen").classList.remove("hidden");
+            showScreen("lobby-screen");
             document.getElementById("lobby-user").textContent = currentUser;
             document.getElementById("search-result").innerHTML = "";
             document.getElementById("search-input").value = "";
@@ -271,20 +277,12 @@
         }
 
         async function sendContactRequest(receiver) {
-            await fetch("/api/contacts/request", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ sender: currentUser, receiver })
-            });
+            await postJSON("/api/contacts/request", { sender: currentUser, receiver });
             searchUser();
         }
 
         async function respondRequest(sender, action) {
-            await fetch("/api/contacts/respond", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ sender, receiver: currentUser, action })
-            });
+            await postJSON("/api/contacts/respond", { sender, receiver: currentUser, action });
             loadContacts();
         }
 
@@ -339,15 +337,16 @@
                     return;
                 }
 
+                if (msg.id && (oldestMsgId === 0 || msg.id < oldestMsgId)) {
+                    oldestMsgId = msg.id;
+                }
+
                 if (msg.type === "old_chat") {
                     const prevHeight = box.scrollHeight;
                     const prevScrollTop = box.scrollTop;
                     const el = createMessageElement(msg);
                     box.insertBefore(el, box.firstChild);
                     box.scrollTop = prevScrollTop + (box.scrollHeight - prevHeight);
-                    if (msg.id && (oldestMsgId === 0 || msg.id < oldestMsgId)) {
-                        oldestMsgId = msg.id;
-                    }
                     isLoadingMore = false;
                     return;
                 }
@@ -356,16 +355,13 @@
                     const el = createMessageElement(msg);
                     box.appendChild(el);
                     box.scrollTop = box.scrollHeight;
-                    if (msg.id && (oldestMsgId === 0 || msg.id < oldestMsgId)) {
-                        oldestMsgId = msg.id;
-                    }
                     if (msg.author === currentPeer) {
                         sendReadReceipt();
                     }
                 }
             };
         }
-
+        
         // --- Личный чат ---
         function openChat(peer) {
             currentPeer = peer;
@@ -374,8 +370,7 @@
             noMoreHistory = false;
             cancelReply();
 
-            document.getElementById("lobby-screen").classList.add("hidden");
-            document.getElementById("chat-screen").classList.remove("hidden");
+            showScreen("chat-screen");
             document.getElementById("chat-peer-name").textContent = peer;
             document.getElementById("messages").innerHTML = "";
             document.getElementById("typing-indicator").textContent = "";
@@ -389,18 +384,13 @@
         function backToLobby() {
             currentPeer = "";
             cancelReply();
-            document.getElementById("chat-screen").classList.add("hidden");
-            document.getElementById("lobby-screen").classList.remove("hidden");
+            showScreen("lobby-screen");
             loadContacts();
         }
 
         async function leaveChat() {
             if (!confirm(`Выйти из чата с ${currentPeer}? Собеседник больше не сможет вам писать без нового запроса.`)) return;
-            await fetch("/api/contacts/remove", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ me: currentUser, peer: currentPeer })
-            });
+            await postJSON("/api/contacts/remove", { me: currentUser, peer: currentPeer });
             backToLobby();
         }
 
