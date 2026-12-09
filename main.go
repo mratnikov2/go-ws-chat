@@ -29,12 +29,36 @@ type ChatMessage struct {
 	ReplyToText   string `json:"reply_to_text,omitempty"`
 }
 
+const (
+	historyLimit = 12
+	writeWait    = 10 * time.Second
+	pongWait     = 60 * time.Second
+	pingPeriod   = 45 * time.Second
+)
+
+type Client struct {
+	conn *websocket.Conn
+	mu   sync.Mutex
+}
+
+func (c *Client) writeJSON(v any) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.conn.SetWriteDeadline(time.Now().Add(writeWait))
+	return c.conn.WriteJSON(v)
+}
+
+func (c *Client) writePing() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.conn.SetWriteDeadline(time.Now().Add(writeWait))
+	return c.conn.WriteMessage(websocket.PingMessage, nil)
+}
+
 var upgrader = websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
-var clients = make(map[string]*websocket.Conn)
+var clients = make(map[string]*Client)
 var mu sync.Mutex
 var db *sql.DB
-
-const historyLimit = 12
 
 func isAcceptedContact(user1, user2 string) bool {
 	var count int
@@ -48,10 +72,10 @@ func isAcceptedContact(user1, user2 string) bool {
 
 func sendToUser(username string, msg ChatMessage) {
 	mu.Lock()
-	conn, ok := clients[username]
+	client, ok := clients[username]
 	mu.Unlock()
 	if ok {
-		conn.WriteJSON(msg)
+		client.writeJSON(msg)
 	}
 }
 
@@ -357,20 +381,50 @@ func main() {
 			return
 		}
 
+		client := &Client{conn: conn}
+
 		mu.Lock()
-		if oldConn, ok := clients[user]; ok {
-			oldConn.Close()
+		if oldClient, ok := clients[user]; ok {
+			oldClient.conn.Close()
 		}
-		clients[user] = conn
+		clients[user] = client
 		mu.Unlock()
 
+		// Канал для остановки горутины пинга при закрытии соединения
+		done := make(chan struct{})
+
 		defer func() {
+			close(done)
 			mu.Lock()
-			if clients[user] == conn {
+			if clients[user] == client {
 				delete(clients, user)
 			}
 			mu.Unlock()
 			conn.Close()
+		}()
+
+		// Если клиент не ответил на Ping за 60 сек — ReadJSON вернёт ошибку и цикл завершится
+		conn.SetReadDeadline(time.Now().Add(pongWait))
+		conn.SetPongHandler(func(string) error {
+			conn.SetReadDeadline(time.Now().Add(pongWait))
+			return nil
+		})
+
+		// Фоновая отправка Ping каждые 45 секунд
+		go func() {
+			ticker := time.NewTicker(pingPeriod)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ticker.C:
+					if err := client.writePing(); err != nil {
+						conn.Close()
+						return
+					}
+				case <-done:
+					return
+				}
+			}
 		}()
 
 		for {
@@ -385,6 +439,7 @@ func main() {
 			}
 
 			// Загрузка последних сообщений при открытии диалога
+			// Загрузка последних сообщений при открытии диалога
 			if msg.Type == "load_history" {
 				if !isAcceptedContact(user, peer) {
 					continue
@@ -392,10 +447,10 @@ func main() {
 				if msgs, err := fetchMessages(user, peer, 0, historyLimit); err == nil {
 					for i := len(msgs) - 1; i >= 0; i-- {
 						msgs[i].Type = "chat"
-						conn.WriteJSON(msgs[i])
+						client.writeJSON(msgs[i]) // <-- 1
 					}
 					if len(msgs) < historyLimit {
-						conn.WriteJSON(ChatMessage{Type: "no_more_history", Recipient: peer})
+						client.writeJSON(ChatMessage{Type: "no_more_history", Recipient: peer}) // <-- 2
 					}
 				}
 				continue
@@ -409,10 +464,10 @@ func main() {
 				if msgs, err := fetchMessages(user, peer, msg.ID, historyLimit); err == nil {
 					for _, m := range msgs {
 						m.Type = "old_chat"
-						conn.WriteJSON(m)
+						client.writeJSON(m) // <-- 3
 					}
 					if len(msgs) < historyLimit {
-						conn.WriteJSON(ChatMessage{Type: "no_more_history", Recipient: peer})
+						client.writeJSON(ChatMessage{Type: "no_more_history", Recipient: peer}) // <-- 4
 					}
 				}
 				continue
