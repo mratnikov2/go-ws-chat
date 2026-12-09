@@ -361,9 +361,10 @@
                 }
             };
         }
-        
+
         // --- Личный чат ---
         function openChat(peer) {
+            clearInterval(contactsTimer);
             currentPeer = peer;
             oldestMsgId = 0;
             isLoadingMore = false;
@@ -386,6 +387,8 @@
             cancelReply();
             showScreen("lobby-screen");
             loadContacts();
+            clearInterval(contactsTimer);
+            contactsTimer = setInterval(loadContacts, 4000);
         }
 
         async function leaveChat() {

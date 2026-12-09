@@ -477,13 +477,11 @@ func main() {
 
 			// Индикатор набора текста
 			if msg.Type == "typing" {
-				if isAcceptedContact(user, peer) {
-					sendToUser(peer, ChatMessage{
-						Type:      "typing",
-						Author:    user,
-						Recipient: peer,
-					})
-				}
+				sendToUser(peer, ChatMessage{
+					Type:      "typing",
+					Author:    user,
+					Recipient: peer,
+				})
 				continue
 			}
 
