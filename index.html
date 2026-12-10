@@ -144,10 +144,8 @@
         let currentPeer = "";
         let ws = null;
         let contactsTimer = null;
-
+        let historyState = "idle"; // "idle" | "loading" | "done"
         let oldestMsgId = 0;
-        let isLoadingMore = false;
-        let noMoreHistory = false;
         let replyToId = 0;
         let typingTimeout = null;
         let lastTypingSent = 0;
@@ -313,8 +311,7 @@
                 const box = document.getElementById("messages");
 
                 if (msg.type === "no_more_history") {
-                    noMoreHistory = true;
-                    isLoadingMore = false;
+                    historyState = "done";
                     return;
                 }
 
@@ -347,7 +344,7 @@
                     const el = createMessageElement(msg);
                     box.insertBefore(el, box.firstChild);
                     box.scrollTop = prevScrollTop + (box.scrollHeight - prevHeight);
-                    isLoadingMore = false;
+                    historyState = "idle";
                     return;
                 }
 
@@ -367,8 +364,7 @@
             clearInterval(contactsTimer);
             currentPeer = peer;
             oldestMsgId = 0;
-            isLoadingMore = false;
-            noMoreHistory = false;
+            historyState = "idle";
             cancelReply();
 
             showScreen("chat-screen");
@@ -479,8 +475,8 @@
 
         // Подгрузка истории при скролле вверх
         document.getElementById("messages").addEventListener("scroll", function () {
-            if (this.scrollTop <= 10 && !isLoadingMore && !noMoreHistory && oldestMsgId > 0) {
-                isLoadingMore = true;
+            if (this.scrollTop <= 10 && historyState === "idle" && oldestMsgId > 0) {
+                historyState = "loading";
                 ws.send(JSON.stringify({ type: "load_more", recipient: currentPeer, id: oldestMsgId }));
             }
         });

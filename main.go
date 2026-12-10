@@ -289,6 +289,10 @@ func handleGetContacts(w http.ResponseWriter, r *http.Request) {
 				pending = append(pending, s)
 			}
 		}
+		if err := rows.Err(); err != nil {
+			http.Error(w, "db error", http.StatusInternalServerError)
+			return
+		}
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
