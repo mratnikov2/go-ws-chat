@@ -285,6 +285,68 @@
         }
 
         // --- WebSocket ---
+        function sendWS(payload) {
+            if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+            ws.send(JSON.stringify(payload));
+            return true;
+        }
+
+        function isCurrentDialog(msg) {
+            if (!currentPeer) return false;
+            if (msg.type === "no_more_history") return msg.recipient === currentPeer;
+            return (msg.author === currentPeer && msg.recipient === currentUser) ||
+                   (msg.author === currentUser && msg.recipient === currentPeer);
+        }
+
+        function updateOldestMsgId(msg) {
+            if (msg.id && (oldestMsgId === 0 || msg.id < oldestMsgId)) {
+                oldestMsgId = msg.id;
+            }
+        }
+
+        function handleTypingMsg(msg) {
+            if (msg.author !== currentPeer) return;
+            const ind = document.getElementById("typing-indicator");
+            ind.textContent = `${currentPeer} печатает...`;
+            clearTimeout(typingTimeout);
+            typingTimeout = setTimeout(() => { ind.textContent = ""; }, 2000);
+        }
+
+        function handleReadMsg(msg) {
+            if (msg.author !== currentPeer) return;
+            document.querySelectorAll(".msg.mine .read-mark").forEach(el => {
+                el.textContent = "✓✓";
+            });
+        }
+
+        function handleOldChatMsg(msg) {
+            updateOldestMsgId(msg);
+            const box = document.getElementById("messages");
+            const prevHeight = box.scrollHeight;
+            const prevScrollTop = box.scrollTop;
+            box.insertBefore(createMessageElement(msg), box.firstChild);
+            box.scrollTop = prevScrollTop + (box.scrollHeight - prevHeight);
+            historyState = "idle";
+        }
+
+        function handleChatMsg(msg) {
+            updateOldestMsgId(msg);
+            const box = document.getElementById("messages");
+            box.appendChild(createMessageElement(msg));
+            box.scrollTop = box.scrollHeight;
+            if (msg.author === currentPeer) {
+                sendReadReceipt();
+            }
+        }
+
+        const wsHandlers = {
+            no_more_history: () => { historyState = "done"; },
+            typing: handleTypingMsg,
+            read: handleReadMsg,
+            old_chat: handleOldChatMsg,
+            chat: handleChatMsg
+        };
+
         function connectWS() {
             if (ws && ws.readyState === WebSocket.OPEN) return;
             const proto = location.protocol === "https:" ? "wss://" : "ws://";
@@ -298,64 +360,9 @@
 
             ws.onmessage = (event) => {
                 const msg = JSON.parse(event.data);
-                if (!currentPeer) return;
-
-                // Проверяем, относится ли пакет к открытому сейчас диалогу
-                const isThisDialog =
-                    (msg.author === currentPeer && msg.recipient === currentUser) ||
-                    (msg.author === currentUser && msg.recipient === currentPeer) ||
-                    (msg.type === "no_more_history" && msg.recipient === currentPeer);
-
-                if (!isThisDialog) return;
-
-                const box = document.getElementById("messages");
-
-                if (msg.type === "no_more_history") {
-                    historyState = "done";
-                    return;
-                }
-
-                if (msg.type === "typing") {
-                    if (msg.author === currentPeer) {
-                        const ind = document.getElementById("typing-indicator");
-                        ind.textContent = `${currentPeer} печатает...`;
-                        clearTimeout(typingTimeout);
-                        typingTimeout = setTimeout(() => { ind.textContent = ""; }, 2000);
-                    }
-                    return;
-                }
-
-                if (msg.type === "read") {
-                    if (msg.author === currentPeer) {
-                        document.querySelectorAll(".msg.mine .read-mark").forEach(el => {
-                            el.textContent = "✓✓";
-                        });
-                    }
-                    return;
-                }
-
-                if (msg.id && (oldestMsgId === 0 || msg.id < oldestMsgId)) {
-                    oldestMsgId = msg.id;
-                }
-
-                if (msg.type === "old_chat") {
-                    const prevHeight = box.scrollHeight;
-                    const prevScrollTop = box.scrollTop;
-                    const el = createMessageElement(msg);
-                    box.insertBefore(el, box.firstChild);
-                    box.scrollTop = prevScrollTop + (box.scrollHeight - prevHeight);
-                    historyState = "idle";
-                    return;
-                }
-
-                if (msg.type === "chat") {
-                    const el = createMessageElement(msg);
-                    box.appendChild(el);
-                    box.scrollTop = box.scrollHeight;
-                    if (msg.author === currentPeer) {
-                        sendReadReceipt();
-                    }
-                }
+                if (!isCurrentDialog(msg)) return;
+                const handler = wsHandlers[msg.type];
+                if (handler) handler(msg);
             };
         }
 
@@ -372,8 +379,7 @@
             document.getElementById("messages").innerHTML = "";
             document.getElementById("typing-indicator").textContent = "";
 
-            if (ws && ws.readyState === WebSocket.OPEN) {
-                ws.send(JSON.stringify({ type: "load_history", recipient: currentPeer }));
+            if (sendWS({ type: "load_history", recipient: currentPeer })) {
                 sendReadReceipt();
             }
         }
@@ -396,21 +402,17 @@
         function sendMessage() {
             const input = document.getElementById("msg-input");
             const text = input.value.trim();
-            if (!text || !ws || ws.readyState !== WebSocket.OPEN) return;
+            if (!text) return;
 
-            ws.send(JSON.stringify({
-                type: "chat",
-                recipient: currentPeer,
-                text: text,
-                reply_to_id: replyToId
-            }));
-            input.value = "";
-            cancelReply();
+            if (sendWS({ type: "chat", recipient: currentPeer, text, reply_to_id: replyToId })) {
+                input.value = "";
+                cancelReply();
+            }
         }
 
-        function sendReadReceipt() {
-            if (ws && ws.readyState === WebSocket.OPEN && currentPeer) {
-                ws.send(JSON.stringify({ type: "read", recipient: currentPeer }));
+       function sendReadReceipt() {
+            if (currentPeer) {
+                sendWS({ type: "read", recipient: currentPeer });
             }
         }
 
@@ -476,8 +478,9 @@
         // Подгрузка истории при скролле вверх
         document.getElementById("messages").addEventListener("scroll", function () {
             if (this.scrollTop <= 10 && historyState === "idle" && oldestMsgId > 0) {
-                historyState = "loading";
-                ws.send(JSON.stringify({ type: "load_more", recipient: currentPeer, id: oldestMsgId }));
+                if (sendWS({ type: "load_more", recipient: currentPeer, id: oldestMsgId })) {
+                    historyState = "loading";
+                }
             }
         });
 
@@ -488,9 +491,8 @@
                 return;
             }
             const now = Date.now();
-            if (now - lastTypingSent > 1500 && ws && ws.readyState === WebSocket.OPEN && currentPeer) {
+            if (now - lastTypingSent > 1500 && currentPeer && sendWS({ type: "typing", recipient: currentPeer })) {
                 lastTypingSent = now;
-                ws.send(JSON.stringify({ type: "typing", recipient: currentPeer }));
             }
         });
 

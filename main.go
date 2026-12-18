@@ -301,6 +301,168 @@ func handleGetContacts(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func handleWS(w http.ResponseWriter, r *http.Request) {
+	user := strings.TrimSpace(r.URL.Query().Get("user"))
+	if user == "" {
+		http.Error(w, "Не указан пользователь", http.StatusUnauthorized)
+		return
+	}
+
+	var exists int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM users WHERE username = ?`, user).Scan(&exists); err != nil || exists == 0 {
+		http.Error(w, "Пользователь не найден", http.StatusUnauthorized)
+		return
+	}
+
+	conn, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+
+	client := &Client{conn: conn}
+
+	mu.Lock()
+	if oldClient, ok := clients[user]; ok {
+		oldClient.conn.Close()
+	}
+	clients[user] = client
+	mu.Unlock()
+
+	done := make(chan struct{})
+	defer func() {
+		close(done)
+		mu.Lock()
+		if clients[user] == client {
+			delete(clients, user)
+		}
+		mu.Unlock()
+		conn.Close()
+	}()
+
+	conn.SetReadDeadline(time.Now().Add(pongWait))
+	conn.SetPongHandler(func(string) error {
+		conn.SetReadDeadline(time.Now().Add(pongWait))
+		return nil
+	})
+
+	go startPingLoop(client, done)
+
+	for {
+		var msg ChatMessage
+		if err := conn.ReadJSON(&msg); err != nil {
+			break
+		}
+		dispatchWSMessage(client, user, msg)
+	}
+}
+
+func startPingLoop(client *Client, done <-chan struct{}) {
+	ticker := time.NewTicker(pingPeriod)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			if err := client.writePing(); err != nil {
+				client.conn.Close()
+				return
+			}
+		case <-done:
+			return
+		}
+	}
+}
+
+func dispatchWSMessage(client *Client, user string, msg ChatMessage) {
+	peer := strings.TrimSpace(msg.Recipient)
+	if peer == "" {
+		return
+	}
+
+	switch msg.Type {
+	case "load_history":
+		sendHistory(client, user, peer, 0, "chat", true)
+	case "load_more":
+		sendHistory(client, user, peer, msg.ID, "old_chat", false)
+	case "read":
+		handleWSRead(user, peer)
+	case "typing":
+		sendToUser(peer, ChatMessage{Type: "typing", Author: user, Recipient: peer})
+	case "chat":
+		handleWSChat(user, peer, msg)
+	}
+}
+
+func sendHistory(client *Client, user, peer string, beforeID int64, msgType string, reverse bool) {
+	if !isAcceptedContact(user, peer) {
+		return
+	}
+	msgs, err := fetchMessages(user, peer, beforeID, historyLimit)
+	if err != nil {
+		return
+	}
+	if reverse {
+		for i, j := 0, len(msgs)-1; i < j; i, j = i+1, j-1 {
+			msgs[i], msgs[j] = msgs[j], msgs[i]
+		}
+	}
+	for _, m := range msgs {
+		m.Type = msgType
+		client.writeJSON(m)
+	}
+	if len(msgs) < historyLimit {
+		client.writeJSON(ChatMessage{Type: "no_more_history", Recipient: peer})
+	}
+}
+
+func handleWSRead(user, peer string) {
+	res, err := db.Exec(
+		"UPDATE messages SET is_read = 1 WHERE author = ? AND recipient = ? AND is_read = 0",
+		peer, user,
+	)
+	if err != nil {
+		return
+	}
+	affected, _ := res.RowsAffected()
+	if affected > 0 {
+		sendToUser(peer, ChatMessage{
+			Type:      "read",
+			Author:    user,
+			Recipient: peer,
+		})
+	}
+}
+
+func handleWSChat(user, peer string, msg ChatMessage) {
+	if !isAcceptedContact(user, peer) {
+		return
+	}
+
+	msg.Type = "chat"
+	msg.Author = user
+	msg.Recipient = peer
+	msg.Time = time.Now().Format("15:04")
+	msg.IsRead = false
+
+	if msg.ReplyToID > 0 {
+		err := db.QueryRow("SELECT author, content FROM messages WHERE id = ?", msg.ReplyToID).
+			Scan(&msg.ReplyToAuthor, &msg.ReplyToText)
+		if err != nil {
+			msg.ReplyToID = 0
+		}
+	}
+
+	res, err := db.Exec(
+		"INSERT INTO messages (author, recipient, content, time, is_read, reply_to_id) VALUES (?, ?, ?, ?, 0, ?)",
+		msg.Author, msg.Recipient, msg.Text, msg.Time, msg.ReplyToID,
+	)
+	if err == nil {
+		msg.ID, _ = res.LastInsertId()
+	}
+
+	sendToUser(user, msg)
+	sendToUser(peer, msg)
+}
+
 func main() {
 	var err error
 	db, err = sql.Open("sqlite", "chat.db")
@@ -351,175 +513,7 @@ func main() {
 	http.HandleFunc("/api/contacts/remove", handleContactRemove)
 	http.HandleFunc("/api/contacts", handleGetContacts)
 
-	http.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
-		user := strings.TrimSpace(r.URL.Query().Get("user"))
-		if user == "" {
-			http.Error(w, "Не указан пользователь", http.StatusUnauthorized)
-			return
-		}
-
-		var exists int
-		if err := db.QueryRow(`SELECT COUNT(*) FROM users WHERE username = ?`, user).Scan(&exists); err != nil || exists == 0 {
-			http.Error(w, "Пользователь не найден", http.StatusUnauthorized)
-			return
-		}
-
-		conn, err := upgrader.Upgrade(w, r, nil)
-		if err != nil {
-			return
-		}
-
-		client := &Client{conn: conn}
-
-		mu.Lock()
-		if oldClient, ok := clients[user]; ok {
-			oldClient.conn.Close()
-		}
-		clients[user] = client
-		mu.Unlock()
-
-		// Канал для остановки горутины пинга при закрытии соединения
-		done := make(chan struct{})
-
-		defer func() {
-			close(done)
-			mu.Lock()
-			if clients[user] == client {
-				delete(clients, user)
-			}
-			mu.Unlock()
-			conn.Close()
-		}()
-
-		// Если клиент не ответил на Ping за 60 сек — ReadJSON вернёт ошибку и цикл завершится
-		conn.SetReadDeadline(time.Now().Add(pongWait))
-		conn.SetPongHandler(func(string) error {
-			conn.SetReadDeadline(time.Now().Add(pongWait))
-			return nil
-		})
-
-		// Фоновая отправка Ping каждые 45 секунд
-		go func() {
-			ticker := time.NewTicker(pingPeriod)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ticker.C:
-					if err := client.writePing(); err != nil {
-						conn.Close()
-						return
-					}
-				case <-done:
-					return
-				}
-			}
-		}()
-
-		for {
-			var msg ChatMessage
-			if err := conn.ReadJSON(&msg); err != nil {
-				break
-			}
-
-			peer := strings.TrimSpace(msg.Recipient)
-			if peer == "" {
-				continue
-			}
-
-			// Загрузка последних сообщений при открытии диалога
-			if msg.Type == "load_history" {
-				if !isAcceptedContact(user, peer) {
-					continue
-				}
-				if msgs, err := fetchMessages(user, peer, 0, historyLimit); err == nil {
-					for i := len(msgs) - 1; i >= 0; i-- {
-						msgs[i].Type = "chat"
-						client.writeJSON(msgs[i]) // <-- 1
-					}
-					if len(msgs) < historyLimit {
-						client.writeJSON(ChatMessage{Type: "no_more_history", Recipient: peer}) // <-- 2
-					}
-				}
-				continue
-			}
-
-			// Подгрузка старых сообщений при скролле вверх
-			if msg.Type == "load_more" {
-				if !isAcceptedContact(user, peer) {
-					continue
-				}
-				if msgs, err := fetchMessages(user, peer, msg.ID, historyLimit); err == nil {
-					for _, m := range msgs {
-						m.Type = "old_chat"
-						client.writeJSON(m) // <-- 3
-					}
-					if len(msgs) < historyLimit {
-						client.writeJSON(ChatMessage{Type: "no_more_history", Recipient: peer}) // <-- 4
-					}
-				}
-				continue
-			}
-
-			// Прочтение сообщений в конкретном диалоге
-			if msg.Type == "read" {
-				res, err := db.Exec(
-					"UPDATE messages SET is_read = 1 WHERE author = ? AND recipient = ? AND is_read = 0",
-					peer, user,
-				)
-				if err == nil {
-					affected, _ := res.RowsAffected()
-					if affected > 0 {
-						sendToUser(peer, ChatMessage{
-							Type:      "read",
-							Author:    user,
-							Recipient: peer,
-						})
-					}
-				}
-				continue
-			}
-
-			// Индикатор набора текста
-			if msg.Type == "typing" {
-				sendToUser(peer, ChatMessage{
-					Type:      "typing",
-					Author:    user,
-					Recipient: peer,
-				})
-				continue
-			}
-
-			// Обычное личное сообщение
-			if !isAcceptedContact(user, peer) {
-				continue
-			}
-
-			msg.Type = "chat"
-			msg.Author = user
-			msg.Recipient = peer
-			msg.Time = time.Now().Format("15:04")
-			msg.IsRead = false
-
-			if msg.ReplyToID > 0 {
-				err := db.QueryRow("SELECT author, content FROM messages WHERE id = ?", msg.ReplyToID).
-					Scan(&msg.ReplyToAuthor, &msg.ReplyToText)
-				if err != nil {
-					msg.ReplyToID = 0
-				}
-			}
-
-			res, err := db.Exec(
-				"INSERT INTO messages (author, recipient, content, time, is_read, reply_to_id) VALUES (?, ?, ?, ?, 0, ?)",
-				msg.Author, msg.Recipient, msg.Text, msg.Time, msg.ReplyToID,
-			)
-			if err == nil {
-				msg.ID, _ = res.LastInsertId()
-			}
-
-			sendToUser(user, msg)
-			sendToUser(peer, msg)
-		}
-	})
+	http.HandleFunc("/ws", handleWS)
 
 	fmt.Println("Сервер запущен на http://localhost:8080")
 	http.ListenAndServe(":8080", nil)
