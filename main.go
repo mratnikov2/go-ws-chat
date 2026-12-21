@@ -30,10 +30,11 @@ type ChatMessage struct {
 }
 
 const (
-	historyLimit = 12
-	writeWait    = 10 * time.Second
-	pongWait     = 60 * time.Second
-	pingPeriod   = 45 * time.Second
+	historyLimit   = 12
+	writeWait      = 10 * time.Second
+	pongWait       = 60 * time.Second
+	pingPeriod     = 45 * time.Second
+	maxMessageSize = 64 * 1024 // 64 КБ
 )
 
 type Client struct {
@@ -130,10 +131,18 @@ type authRequest struct {
 	Password string `json:"password"`
 }
 
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxMessageSize)
+	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Неверный формат"})
+		return false
+	}
+	return true
+}
+
 func decodeAuthRequest(w http.ResponseWriter, r *http.Request) (authRequest, bool) {
 	var req authRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Неверный формат"})
+	if !decodeJSON(w, r, &req) {
 		return req, false
 	}
 	req.Username = strings.TrimSpace(req.Username)
@@ -203,7 +212,10 @@ func handleContactRequest(w http.ResponseWriter, r *http.Request) {
 		Sender   string `json:"sender"`
 		Receiver string `json:"receiver"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Sender == "" || req.Receiver == "" || req.Sender == req.Receiver {
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if req.Sender == "" || req.Receiver == "" || req.Sender == req.Receiver {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Некорректный запрос"})
 		return
 	}
@@ -227,8 +239,7 @@ func handleContactRespond(w http.ResponseWriter, r *http.Request) {
 		Receiver string `json:"receiver"`
 		Action   string `json:"action"` // "accept" или "reject"
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Неверный формат"})
+	if !decodeJSON(w, r, &req) {
 		return
 	}
 
@@ -250,8 +261,7 @@ func handleContactRemove(w http.ResponseWriter, r *http.Request) {
 		Me   string `json:"me"`
 		Peer string `json:"peer"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Неверный формат"})
+	if !decodeJSON(w, r, &req) {
 		return
 	}
 	_, err := db.Exec(`
@@ -339,6 +349,7 @@ func handleWS(w http.ResponseWriter, r *http.Request) {
 		conn.Close()
 	}()
 
+	conn.SetReadLimit(maxMessageSize)
 	conn.SetReadDeadline(time.Now().Add(pongWait))
 	conn.SetPongHandler(func(string) error {
 		conn.SetReadDeadline(time.Now().Add(pongWait))

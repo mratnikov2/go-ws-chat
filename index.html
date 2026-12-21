@@ -148,6 +148,7 @@
         let oldestMsgId = 0;
         let replyToId = 0;
         let typingTimeout = null;
+        let reconnectTimer = null;
         let lastTypingSent = 0;
 
         function postJSON(url, body) {
@@ -185,32 +186,58 @@
             }
         }
 
+        function clearChatView() {
+            clearTimeout(typingTimeout);
+            typingTimeout = null;
+            cancelReply();
+            document.getElementById("messages").innerHTML = "";
+            document.getElementById("typing-indicator").textContent = "";
+            document.getElementById("msg-input").value = "";
+        }
+
         function logout() {
-            if (ws) { ws.close(); ws = null; }
+            clearTimeout(reconnectTimer);
+            reconnectTimer = null;
+            if (ws) {
+                ws.onclose = null;
+                ws.close();
+                ws = null;
+            }
             clearInterval(contactsTimer);
             currentUser = "";
             currentPeer = "";
+            clearChatView();
             showScreen("auth-screen");
             document.getElementById("auth-password").value = "";
         }
 
         // --- Лобби, поиск и контакты ---
-        function enterLobby() {
+        function openLobby() {
             showScreen("lobby-screen");
-            document.getElementById("lobby-user").textContent = currentUser;
-            document.getElementById("search-result").innerHTML = "";
-            document.getElementById("search-input").value = "";
-
-            connectWS();
             loadContacts();
             clearInterval(contactsTimer);
             contactsTimer = setInterval(loadContacts, 4000);
         }
 
+        function enterLobby() {
+            document.getElementById("lobby-user").textContent = currentUser;
+            document.getElementById("search-result").innerHTML = "";
+            document.getElementById("search-input").value = "";
+            connectWS();
+            openLobby();
+        }
+
         async function loadContacts() {
             if (!currentUser) return;
-            const res = await fetch(`/api/contacts?me=${encodeURIComponent(currentUser)}`);
-            const data = await res.json();
+            let data;
+            try {
+                const res = await fetch(`/api/contacts?me=${encodeURIComponent(currentUser)}`);
+                if (!res.ok) return;
+                data = await res.json();
+            } catch {
+                return;
+            }
+            if (!currentUser) return;
 
             const pendingSection = document.getElementById("pending-section");
             const pendingList = document.getElementById("pending-list");
@@ -224,10 +251,12 @@
                     div.innerHTML = `
                         <span><b>${escapeHtml(sender)}</b> хочет общаться</span>
                         <div style="display:flex; gap:6px;">
-                            <button class="btn btn-success btn-sm" onclick="respondRequest('${escapeJs(sender)}', 'accept')">Принять</button>
-                            <button class="btn btn-danger btn-sm" onclick="respondRequest('${escapeJs(sender)}', 'reject')">Отклонить</button>
+                            <button class="btn btn-success btn-sm accept-btn">Принять</button>
+                            <button class="btn btn-danger btn-sm reject-btn">Отклонить</button>
                         </div>
                     `;
+                    div.querySelector(".accept-btn").onclick = () => respondRequest(sender, "accept");
+                    div.querySelector(".reject-btn").onclick = () => respondRequest(sender, "reject");
                     pendingList.appendChild(div);
                 });
             } else {
@@ -254,35 +283,73 @@
             const resBox = document.getElementById("search-result");
             if (!q) { resBox.innerHTML = ""; return; }
 
-            const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&me=${encodeURIComponent(currentUser)}`);
-            const data = await res.json();
+            let data;
+            try {
+                const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&me=${encodeURIComponent(currentUser)}`);
+                if (!res.ok) throw new Error();
+                data = await res.json();
+            } catch {
+                resBox.innerHTML = `<div class="empty-hint">Нет связи с сервером.</div>`;
+                return;
+            }
 
             if (!data.found) {
                 resBox.innerHTML = `<div class="empty-hint">Пользователь «${escapeHtml(q)}» не найден.</div>`;
                 return;
             }
-
             const u = data.username;
-            if (data.status === "accepted") {
-                resBox.innerHTML = `<div class="list-item"><span><b>${escapeHtml(u)}</b> (в контактах)</span><button class="btn btn-primary btn-sm" onclick="openChat('${escapeJs(u)}')">Открыть чат</button></div>`;
-            } else if (data.status === "pending") {
-                resBox.innerHTML = `<div class="list-item"><span><b>${escapeHtml(u)}</b></span><span class="empty-hint">Запрос ожидает ответа</span></div>`;
-            } else if (data.status === "rejected") {
-                resBox.innerHTML = `<div class="list-item"><span><b>${escapeHtml(u)}</b></span><span class="empty-hint">Запрос отклонён</span></div>`;
+            const suffix = data.status === "accepted" ? " (в контактах)" : "";
+            const item = document.createElement("div");
+            item.className = "list-item";
+            item.innerHTML = `<span><b>${escapeHtml(u)}</b>${suffix}</span>`;
+
+            if (data.status === "pending" || data.status === "rejected") {
+                const hint = document.createElement("span");
+                hint.className = "empty-hint";
+                hint.textContent = data.status === "pending" ? "Запрос ожидает ответа" : "Запрос отклонён";
+                item.appendChild(hint);
             } else {
-                resBox.innerHTML = `<div class="list-item"><span><b>${escapeHtml(u)}</b></span><button class="btn btn-primary btn-sm" onclick="sendContactRequest('${escapeJs(u)}')">Отправить запрос</button></div>`;
+                const btn = document.createElement("button");
+                btn.className = "btn btn-primary btn-sm";
+                const isAccepted = data.status === "accepted";
+                btn.textContent = isAccepted ? "Открыть чат" : "Отправить запрос";
+                btn.onclick = () => isAccepted ? openChat(u) : sendContactRequest(u);
+                item.appendChild(btn);
             }
+
+            resBox.innerHTML = "";
+            resBox.appendChild(item);
+            resBox.innerHTML = `<div class="list-item"><span><b>${escapeHtml(u)}</b>${suffix}</span>${right}</div>`;
         }
 
         async function sendContactRequest(receiver) {
-            await postJSON("/api/contacts/request", { sender: currentUser, receiver });
-            searchUser();
+            try {
+                const res = await postJSON("/api/contacts/request", { sender: currentUser, receiver });
+                if (!res.ok) {
+                    const data = await res.json().catch(() => ({}));
+                    alert(data.error || "Не удалось отправить запрос");
+                    return;
+                }
+                searchUser();
+            } catch {
+                alert("Нет связи с сервером");
+            }
         }
 
         async function respondRequest(sender, action) {
-            await postJSON("/api/contacts/respond", { sender, receiver: currentUser, action });
-            loadContacts();
+            try {
+                const res = await postJSON("/api/contacts/respond", { sender, receiver: currentUser, action });
+                if (!res.ok) {
+                    alert("Не удалось обработать запрос");
+                    return;
+                }
+                loadContacts();
+            } catch {
+                alert("Нет связи с сервером");
+            }
         }
+    
+
 
         // --- WebSocket ---
         function sendWS(payload) {
@@ -319,18 +386,28 @@
             });
         }
 
+
         function handleOldChatMsg(msg) {
             updateOldestMsgId(msg);
+            historyState = "idle";
+            if (msg.id && document.getElementById("msg-" + msg.id)) return;
             const box = document.getElementById("messages");
             const prevHeight = box.scrollHeight;
             const prevScrollTop = box.scrollTop;
             box.insertBefore(createMessageElement(msg), box.firstChild);
             box.scrollTop = prevScrollTop + (box.scrollHeight - prevHeight);
-            historyState = "idle";
         }
 
         function handleChatMsg(msg) {
             updateOldestMsgId(msg);
+            const existing = msg.id ? document.getElementById("msg-" + msg.id) : null;
+            if (existing) {
+                if (msg.is_read) {
+                    const mark = existing.querySelector(".read-mark");
+                    if (mark) mark.textContent = "✓✓";
+                }
+                return;
+            }
             const box = document.getElementById("messages");
             box.appendChild(createMessageElement(msg));
             box.scrollTop = box.scrollHeight;
@@ -348,17 +425,35 @@
         };
 
         function connectWS() {
-            if (ws && ws.readyState === WebSocket.OPEN) return;
-            const proto = location.protocol === "https:" ? "wss://" : "ws://";
-            ws = new WebSocket(`${proto}${location.host}/ws?user=${encodeURIComponent(currentUser)}`);
+            if (!currentUser) return;
+            if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
 
-            ws.onclose = () => {
-                if (currentUser) {
-                    setTimeout(connectWS, 2000);
+            clearTimeout(reconnectTimer);
+            reconnectTimer = null;
+
+            const proto = location.protocol === "https:" ? "wss://" : "ws://";
+            const socket = new WebSocket(`${proto}${location.host}/ws?user=${encodeURIComponent(currentUser)}`);
+            ws = socket;
+
+            socket.onopen = () => {
+                if (ws !== socket || !currentPeer) return;
+                if (sendWS({ type: "load_history", recipient: currentPeer })) {
+                    sendReadReceipt();
                 }
             };
 
-            ws.onmessage = (event) => {
+            socket.onclose = () => {
+                if (ws !== socket) return;
+                ws = null;
+                if (historyState === "loading") historyState = "idle";
+                if (currentUser) {
+                    clearTimeout(reconnectTimer);
+                    reconnectTimer = setTimeout(connectWS, 2000);
+                }
+            };
+
+            socket.onmessage = (event) => {
+                if (ws !== socket) return;
                 const msg = JSON.parse(event.data);
                 if (!isCurrentDialog(msg)) return;
                 const handler = wsHandlers[msg.type];
@@ -372,12 +467,10 @@
             currentPeer = peer;
             oldestMsgId = 0;
             historyState = "idle";
-            cancelReply();
+            clearChatView();
 
             showScreen("chat-screen");
             document.getElementById("chat-peer-name").textContent = peer;
-            document.getElementById("messages").innerHTML = "";
-            document.getElementById("typing-indicator").textContent = "";
 
             if (sendWS({ type: "load_history", recipient: currentPeer })) {
                 sendReadReceipt();
@@ -386,17 +479,22 @@
 
         function backToLobby() {
             currentPeer = "";
-            cancelReply();
-            showScreen("lobby-screen");
-            loadContacts();
-            clearInterval(contactsTimer);
-            contactsTimer = setInterval(loadContacts, 4000);
+            clearChatView();
+            openLobby();
         }
 
         async function leaveChat() {
             if (!confirm(`Выйти из чата с ${currentPeer}? Собеседник больше не сможет вам писать без нового запроса.`)) return;
-            await postJSON("/api/contacts/remove", { me: currentUser, peer: currentPeer });
-            backToLobby();
+            try {
+                const res = await postJSON("/api/contacts/remove", { me: currentUser, peer: currentPeer });
+                if (!res.ok) {
+                    alert("Не удалось выйти из чата");
+                    return;
+                }
+                backToLobby();
+            } catch {
+                alert("Нет связи с сервером");
+            }
         }
 
         function sendMessage() {
@@ -410,7 +508,7 @@
             }
         }
 
-       function sendReadReceipt() {
+        function sendReadReceipt() {
             if (currentPeer) {
                 sendWS({ type: "read", recipient: currentPeer });
             }
@@ -501,9 +599,7 @@
                 "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
             })[s]);
         }
-        function escapeJs(str) {
-            return String(str || "").replace(/\\/g, "\\\\").replace(/'/g, "\\'");
-        }
+        
     </script>
 </body>
 </html>
