@@ -284,25 +284,31 @@ func handleGetContacts(w http.ResponseWriter, r *http.Request) {
 		SELECT sender, receiver, status FROM contacts
 		WHERE (sender = ? OR receiver = ?) AND status IN ('accepted', 'pending')
 	`, me, me)
-	if err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var s, rec, st string
-			rows.Scan(&s, &rec, &st)
-			if st == "accepted" {
-				if s == me {
-					accepted = append(accepted, rec)
-				} else {
-					accepted = append(accepted, s)
-				}
-			} else if st == "pending" && rec == me {
-				pending = append(pending, s)
-			}
-		}
-		if err := rows.Err(); err != nil {
-			http.Error(w, "db error", http.StatusInternalServerError)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Ошибка базы данных"})
+		return
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var s, rec, st string
+		if err := rows.Scan(&s, &rec, &st); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Ошибка базы данных"})
 			return
 		}
+		if st == "accepted" {
+			if s == me {
+				accepted = append(accepted, rec)
+			} else {
+				accepted = append(accepted, s)
+			}
+		} else if st == "pending" && rec == me {
+			pending = append(pending, s)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Ошибка базы данных"})
+		return
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -524,6 +530,8 @@ func main() {
 			is_read INTEGER DEFAULT 0,
 			reply_to_id INTEGER DEFAULT 0
 		);
+		CREATE INDEX IF NOT EXISTS idx_messages_dialog
+		ON messages (author, recipient, id);
 	`)
 
 	if err != nil {
@@ -544,6 +552,11 @@ func main() {
 
 	http.HandleFunc("/ws", handleWS)
 
+	srv := &http.Server{
+		Addr:              ":8080",
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
 	fmt.Println("Сервер запущен на http://localhost:8080")
-	http.ListenAndServe(":8080", nil)
+	log.Fatal(srv.ListenAndServe())
 }
