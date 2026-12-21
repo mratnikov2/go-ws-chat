@@ -453,10 +453,15 @@ func handleWSChat(user, peer string, msg ChatMessage) {
 	msg.Recipient = peer
 	msg.Time = time.Now().Format("15:04")
 	msg.IsRead = false
+	msg.ReplyToAuthor = ""
+	msg.ReplyToText = ""
 
 	if msg.ReplyToID > 0 {
-		err := db.QueryRow("SELECT author, content FROM messages WHERE id = ?", msg.ReplyToID).
-			Scan(&msg.ReplyToAuthor, &msg.ReplyToText)
+		err := db.QueryRow(`
+			SELECT author, content FROM messages
+			WHERE id = ?
+			  AND ((author = ? AND recipient = ?) OR (author = ? AND recipient = ?))
+		`, msg.ReplyToID, user, peer, peer, user).Scan(&msg.ReplyToAuthor, &msg.ReplyToText)
 		if err != nil {
 			msg.ReplyToID = 0
 		}
@@ -466,8 +471,14 @@ func handleWSChat(user, peer string, msg ChatMessage) {
 		"INSERT INTO messages (author, recipient, content, time, is_read, reply_to_id) VALUES (?, ?, ?, ?, 0, ?)",
 		msg.Author, msg.Recipient, msg.Text, msg.Time, msg.ReplyToID,
 	)
-	if err == nil {
-		msg.ID, _ = res.LastInsertId()
+	if err != nil {
+		log.Printf("handleWSChat insert error: %v", err)
+		return
+	}
+	msg.ID, err = res.LastInsertId()
+	if err != nil {
+		log.Printf("handleWSChat lastInsertId error: %v", err)
+		return
 	}
 
 	sendToUser(user, msg)
@@ -481,6 +492,13 @@ func main() {
 		log.Fatal(err)
 	}
 	defer db.Close()
+
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+
+	if _, err = db.Exec(`PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;`); err != nil {
+		log.Fatal(err)
+	}
 
 	_, err = db.Exec(`
 		CREATE TABLE IF NOT EXISTS users (
